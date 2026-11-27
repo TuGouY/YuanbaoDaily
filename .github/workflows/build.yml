@@ -6,6 +6,10 @@ on:
     tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
+  # 网页上点「Publish release」时 GitHub 不一定会补发 tag push 事件，
+  # 只监听 push 会漏构建（v1.6.2 就是这样：Release 里只有源码包，没有 APK）。
+  release:
+    types: [ published ]
   workflow_dispatch:
 
 permissions:
