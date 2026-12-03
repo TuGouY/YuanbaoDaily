@@ -2,7 +2,9 @@
 
 > 让腾讯元宝的每日福利任务自动完成 —— 问元宝、写作、P 图、拍题、做同款，做完自动复核。
 
-<a href="docs/announcement.jpg"><img src="docs/announcement.jpg" alt="YuanbaoDaily 使用公告" width="640"></a>
+<a href="docs/announcement.jpg"><img src="docs/cover.jpg" alt="YuanbaoDaily 使用公告" width="640"></a>
+
+<p align="center"><sub><a href="docs/announcement.jpg">↑ 点这里看完整使用公告（长图）</a></sub></p>
 
 
 ![platform](https://img.shields.io/badge/Android-10%2B-3ddc84)
