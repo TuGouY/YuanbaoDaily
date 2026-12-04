@@ -378,7 +378,7 @@ internal class DailyTaskRunner(
         val maxAttempts = if (task.kind == DailyTaskKind.ASK) ASK_MAX_ATTEMPTS else task.executionRounds
         for (attempt in 1..maxAttempts) {
             val before = store.progress(task).completed
-            Log.d("${task.kind.title}: 待完成 ${before}/${task.required}，第 $attempt/$maxAttempts 次执行")
+            Log.d("${task.kind.title}: 待完成 ${before}/${TaskRequirements.of(task.kind)}，第 $attempt/$maxAttempts 次执行")
             val result = runCatching { adapter.perform(task.kind, attempt) }
                 .onFailure { Log.e("${task.kind.title}: adapter exception", it) }
                 .getOrDefault(TaskActionResult(false, null))
@@ -407,7 +407,7 @@ internal class DailyTaskRunner(
             }
             if (attempt < maxAttempts) SystemClock.sleep(task.delayMs)
         }
-        Log.d("${task.kind.title}: 本次未达到 ${task.required}/${task.required}，保留给下一次重试")
+        Log.d("${task.kind.title}: 本次未达到 ${TaskRequirements.of(task.kind)}/${TaskRequirements.of(task.kind)}，保留给下一次重试")
     }
 
     private fun loadScheduleState(): DailyScheduleState = DailyScheduleState(
@@ -444,7 +444,7 @@ internal class DailyTaskRunner(
             val completed = visible[task.kind] ?: continue
             store.setConfirmed(task, completed)
             updated++
-            Log.d("progress synced source=$source ${task.kind.title}: $completed/${task.required}")
+            Log.d("progress synced source=$source ${task.kind.title}: $completed/${TaskRequirements.of(task.kind)}")
         }
         return updated
     }

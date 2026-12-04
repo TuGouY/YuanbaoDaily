@@ -37,6 +37,7 @@ import me.codex.yuanbaodaily.config.RunRequest
 import me.codex.yuanbaodaily.hook.Log
 import me.codex.yuanbaodaily.security.IntegrityGuard
 import me.codex.yuanbaodaily.task.DEFAULT_TASKS
+import me.codex.yuanbaodaily.task.TaskRequirements
 import me.codex.yuanbaodaily.task.DailyTask
 import me.codex.yuanbaodaily.task.DailyTaskKind
 import me.codex.yuanbaodaily.task.ScheduleAlarmManager
@@ -93,6 +94,7 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.rgb(247, 248, 252)
         window.navigationBarColor = Color.rgb(247, 248, 252)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        TaskRequirements.load(this)
         store = TaskStore(this)
         setContentView(buildScreen())
         // 界面照常打开（用户有权知道发生了什么），只有自动化被拦。
@@ -198,7 +200,7 @@ class MainActivity : Activity() {
 
         val sectionRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         sectionRow.addView(text("今日任务", 18, Color.rgb(30, 32, 48), true), LinearLayout.LayoutParams(0, -2, 1f))
-        sectionRow.addView(text("每项 ${DEFAULT_TASKS.first().required} 次", 12, Color.rgb(137, 140, 158), false))
+        sectionRow.addView(text("每项 ${TaskRequirements.of(DailyTaskKind.ASK)} 次", 12, Color.rgb(137, 140, 158), false))
         content.addView(sectionRow)
         content.addView(space(10))
 
@@ -336,7 +338,7 @@ class MainActivity : Activity() {
     private fun refresh() {
         if (!::taskList.isInitialized) return
         val completed = DEFAULT_TASKS.sumOf { store.progress(it).completed }
-        val required = DEFAULT_TASKS.sumOf { it.required }
+        val required = TaskRequirements.total()
         progressLabel.text = String.format(Locale.ROOT, "%d / %d", completed, required)
         progressBar.progress = if (required == 0) 0 else completed * 100 / required
         summaryLabel.text = if (completed >= required) "今日任务已全部完成" else "还剩 ${required - completed} 次，模块会自动继续执行"
@@ -465,7 +467,7 @@ class MainActivity : Activity() {
             setPadding(dp(12), 0, dp(8), 0)
         }
         body.addView(text(task.kind.title, 15, Color.rgb(45, 48, 68), true))
-        body.addView(text("今日 ${progress.completed}/${task.required} 次", 12, Color.rgb(137, 140, 158), false).apply {
+        body.addView(text("今日 ${progress.completed}/${TaskRequirements.of(task.kind)} 次", 12, Color.rgb(137, 140, 158), false).apply {
             setPadding(0, dp(4), 0, 0)
         })
         card.addView(body, LinearLayout.LayoutParams(0, -2, 1f))

@@ -165,7 +165,7 @@ internal class YuanbaoTaskAdapter(
         // 越界值直接丢弃（当作"读不到"），**不能夹成 required** ——
         // 夹一下等于把"读错了"变成"做完了"，那一项就再也不会执行。
         val merged = (fromText + fromSniffer + fromApi).mapNotNull { (kind, value) ->
-            val required = DEFAULT_TASKS.firstOrNull { it.kind == kind }?.required ?: 2
+            val required = TaskRequirements.of(kind)
             value.takeIf { it in 0..required }?.let { kind to it }
         }.toMap()
         publishProgressToModule(merged)
@@ -200,6 +200,7 @@ internal class YuanbaoTaskAdapter(
 
         // 上一次任务完成时弹的领奖框可能还盖着，先点掉再找 CTA。
         // 这里允许走 OCR：该弹窗整块不在无障碍树里，纯文本判断查不出来。
+        TaskRequirements.load(context)
         dismissRewardDialog("perform:${task.id}", allowOcr = true)
         val before = readProgress(task)
         Log.d("${task.title}: host progress before=${before ?: "unknown"}")
@@ -209,7 +210,7 @@ internal class YuanbaoTaskAdapter(
             // 页面上根本没有「去提问」按钮，于是这里连续 8 次 no target，白耗 8 秒。
             // 所以点不到时先回头复核这一项的真实进度：已达标就当作完成，别空转。
             val recheck = readProgress(task)
-            if (recheck != null && recheck >= (DEFAULT_TASKS.firstOrNull { it.kind == task }?.required ?: 2)) {
+            if (recheck != null && recheck >= TaskRequirements.of(task)) {
                 Log.w(
                     "${task.title}: CTA ${task.cta()} 未找到，但复核进度=$recheck 已达标 → 跳过本项",
                 )
@@ -788,6 +789,10 @@ internal class YuanbaoTaskAdapter(
         }
         val cta = task.cta()
         if (tryClickCta(task, cta)) return true
+        // 2.95.0 起，已完成的任务排在前面，没做完的会被挤到最下面。
+        // 上一项找完按钮会把页面留在中途，这里先回到顶部再逐屏找，
+        // 否则就会出现"随机点不到"（位置取决于上一项停在哪）。
+        restoreWelfareTop()
         // **卡片可能在屏幕外**：福利中心任务区一屏只放得下 2~3 张卡片，
         // P图 / 拍题 / 模板 默认都在首屏以下，它们的「去P图 / 去拍题 / 做同款」
         // 根本不在无障碍树里。真机实测：不滚动时这三项的 CTA 永远找不到，
@@ -795,6 +800,7 @@ internal class YuanbaoTaskAdapter(
         //
         // 逐屏下滑再找，仍然只认精确文字 —— 福利中心的「去邀请」和任务 CTA 同屏，
         // 位置兜底必误触，所以宁可找不到也不猜坐标。
+        var lastText = readScreenText(logSample = false)
         for (step in 1..MAX_CTA_SWIPES) {
             if (!AutomationBridge.scrollForward(context)) break
             pause(PROGRESS_SWIPE_PAUSE_MS)
@@ -802,6 +808,23 @@ internal class YuanbaoTaskAdapter(
                 Log.d("${task.title}: 下滑 $step 屏后找到 CTA($cta)")
                 return true
             }
+            // **已经到底就别再滑**：2.95.0 的任务区 1~2 屏就到头，
+            // 之前固定滑 6 次，用户看到的就是"页面到底了还在往下划"。
+            val now = readScreenText(logSample = false)
+            if (now == lastText) {
+                Log.d("${task.title}: 第 $step 次下滑后内容没变 → 已到底，停止下滑")
+                break
+            }
+            lastText = now
+        }
+        // 兜底前先回到顶部：下滑查找会把页面留在底部，下一项要点的按钮跑到屏幕外，
+        // 表现就是"随机点不到"。
+        restoreWelfareTop()
+        // 做同款：文字找不到时**直接点卡片图片**（2026-12 用户实测：照片本身可点，
+        // 比去匹配「做同款」三个字稳得多，那三个字常常被裁在卡片外）。
+        if (task == DailyTaskKind.TEMPLATE && clickTemplateCardImage()) {
+            Log.d("${task.title}: 文案没命中 → 点卡片图片")
+            return true
         }
         // **最后一层兜底**：领奖弹窗。它对无障碍不可见，却会把被遮住的卡片
         // 从 aria 树里摘掉 —— 表现就是"滚也滚不到、找也找不到"。
@@ -817,6 +840,32 @@ internal class YuanbaoTaskAdapter(
                 "不做位置兜底（避免误触去邀请）",
         )
         return false
+    }
+
+    /**
+     * 点「做同款」卡片里的图片。
+     *
+     * 判据：可点击 + 接近正方形 + 边长达标 + 位于任务区下方。
+     * 只认几何形状，不依赖任何文案 —— 卡片标题和按钮文字都会被裁切或改写，
+     * 但图片本身一直是可点的大方块。
+     */
+    private fun clickTemplateCardImage(): Boolean {
+        val nodes = AutomationBridge.uiNodes(force = true)
+        // 按屏宽取比例（≈1/4 屏宽），不写死像素 —— 换分辨率不会失效。
+        val minSide = (screenWidthPx() * 0.26f).toInt()
+        val screenH = screenHeightPx()
+        val target = nodes.filter { n ->
+            n.clickable &&
+                n.box.width >= minSide && n.box.height >= minSide &&
+                n.box.top > screenH * 0.25f &&
+                n.box.height.toFloat() / n.box.width in 0.7f..1.4f
+        }.maxByOrNull { it.box.width }
+        if (target == null) {
+            Log.d("template: 没有找到可点的卡片图片")
+            return false
+        }
+        Log.d("template: 点卡片图片 box=${target.box.width}x${target.box.height} @(${target.box.centerX},${target.box.centerY})")
+        return clickScreenPointInProcess(target.box.centerX, target.box.centerY)
     }
 
     /**
@@ -839,18 +888,21 @@ internal class YuanbaoTaskAdapter(
             """
             (function(){
               var used=$usedJson;
+              // 2026-12（元宝 2.95.0）：趣问卡片按钮随机变化（去提问/看精讲/去翻译/去制作/去体验/继续提问），
+              // 不再是固定的「去提问」，所以按一组文案匹配。
+              var LABELS=['去提问','看精讲','去翻译','去制作','去体验','继续提问'];
               var all=Array.prototype.slice.call(document.querySelectorAll('*'));
               var items=[];
               for(var i=0;i<all.length;i++){
                 var e=all[i], t=(e.innerText||e.textContent||'').trim();
-                if(t!=='去提问') continue;
+                if(LABELS.indexOf(t)<0) continue;
                 if(e.getClientRects().length===0) continue;
                 var r=e.getBoundingClientRect();
                 if(r.width<=0||r.height<=0) continue;
                 var child=false;
                 for(var c=0;c<e.children.length;c++){
                   var ct=(e.children[c].innerText||e.children[c].textContent||'').trim();
-                  if(ct==='去提问'){child=true;break;}
+                  if(LABELS.indexOf(ct)>=0){child=true;break;}
                 }
                 if(child) continue;
                 items.push({el:e,top:r.top,left:r.left});
@@ -872,7 +924,7 @@ internal class YuanbaoTaskAdapter(
               for(var m=0;m<g.length;m++){
                 var el=g[m].el, card=el.parentElement, text='';
                 for(var up=0;up<3&&card;up++){
-                  text=(card.innerText||card.textContent||'').replace(/去提问/g,'').replace(/\s+/g,' ').trim();
+                  text=(card.innerText||card.textContent||'').replace(/去提问|看精讲|去翻译|去制作|去体验|继续提问/g,'').replace(/\s+/g,' ').trim();
                   if(text.length>=6) break;
                   card=card.parentElement;
                 }
@@ -4839,6 +4891,25 @@ internal class YuanbaoTaskAdapter(
         // 1) 3 是写死的，改成每项 2 次后会被夹成 2/2，于是"已完成"，整项永远不再执行；
         // 2) 新版（2.94.0）每日任务行里本来就有 `(0/2)`，而「已领取」徽标属于旁边的奖品记录，
         //    截断稍偏就会把徽标算进来 → 0/2 被误判成做完。
+        // 问元宝：2.95.0 起这一项由「趣问元宝得积分」的三张随机卡片承担。
+        // 板块显示"已领取"或满额时，就直接算这一项做完了 ——
+        // 否则会出现"页面明明 2/2，模块还写 0/2，然后满屏找不存在的按钮"。
+        if (task == DailyTaskKind.ASK) {
+            val idx = text.indexOf("趣问元宝", ignoreCase = true)
+            if (idx >= 0) {
+                val window = text.substring(idx, minOf(idx + 80, text.length))
+                val required = TaskRequirements.of(task)
+                if (window.contains("已领取")) return required
+                PROGRESS_REGEX.findAll(window).forEach { match ->
+                    val cur = match.groupValues[1].toIntOrNull() ?: return@forEach
+                    val req = match.groupValues[2].toIntOrNull() ?: return@forEach
+                    if (req in 1..20 && cur in 0..req) {
+                        TaskRequirements.observe(context, task, req)
+                        return cur
+                    }
+                }
+            }
+        }
         if (task == DailyTaskKind.TEMPLATE) {
             // **只认每日任务那一行自己的数字**：`试试大家都在玩的模版，已完成 (0/2)`。
             // 不能在整个版块里找：紧挨着的「趣味内容 (2/2)」会被当成本项进度，
@@ -4854,7 +4925,10 @@ internal class YuanbaoTaskAdapter(
                 PROGRESS_REGEX.findAll(window).forEach { match ->
                     val current = match.groupValues[1].toIntOrNull() ?: return@forEach
                     val required = match.groupValues[2].toIntOrNull() ?: return@forEach
-                    if (required in 1..20 && current in 0..required) return current
+                    if (required in 1..20 && current in 0..required) {
+                        TaskRequirements.observe(context, task, required)
+                        return current
+                    }
                 }
             }
             // 没有可用的行内数字：返回 null（读不到 ≠ 做完），交给上层按次数兜底。
@@ -4863,7 +4937,11 @@ internal class YuanbaoTaskAdapter(
         return PROGRESS_REGEX.findAll(section).mapNotNull { match ->
             val current = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
             val required = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
-            current.takeIf { required in 1..20 && current in 0..required }
+            current.takeIf {
+                (required in 1..20 && current in 0..required).also { ok ->
+                    if (ok) TaskRequirements.observe(context, task, required)
+                }
+            }
         }.firstOrNull()
     }
 
@@ -5184,7 +5262,7 @@ internal class YuanbaoTaskAdapter(
          * 每日任务 + 「做同款模版得积分」。「做同款」被挪到最底部，4 屏够不到，
          * 于是它的进度永远读不到。放宽到 6 屏，并在读到五项齐全时提前收手。
          */
-        const val MAX_PROGRESS_SWIPES = 6
+        const val MAX_PROGRESS_SWIPES = 3
         /** 找 CTA 时最多下滑几屏（与进度补齐同量级；做同款在最底部，需要多滚两屏）。 */
         const val MAX_CTA_SWIPES = 6
         const val PROGRESS_SWIPE_PAUSE_MS = 900L

@@ -14,11 +14,11 @@ internal class TaskStore(context: Context) {
 
     fun progress(task: DailyTask): TaskProgress = TaskProgress(
         completed = YuanbaoSharedStore.getInt(appContext, statePrefs, key(task), 0),
-        required = task.required,
+        required = TaskRequirements.of(task.kind),
     )
 
     fun setConfirmed(task: DailyTask, completed: Int) {
-        YuanbaoSharedStore.putInt(appContext, statePrefs, key(task), completed.coerceIn(0, task.required))
+        YuanbaoSharedStore.putInt(appContext, statePrefs, key(task), completed.coerceIn(0, TaskRequirements.of(task.kind)))
     }
 
     /**
@@ -28,12 +28,12 @@ internal class TaskStore(context: Context) {
      * 避免两边跨零点时算到不同日期。
      */
     fun setConfirmed(day: String, kind: DailyTaskKind, completed: Int) {
-        // 五项任务的 required 都是 2（2026-11 元宝改版后），这里按 2 截断。
+        // 次数按账号不同（2 或 3），以 TaskRequirements 里记下的真实值为准。
         YuanbaoSharedStore.putInt(
             appContext,
             statePrefs,
             "$day.${kind.id}",
-            completed.coerceIn(0, 2),
+            completed.coerceIn(0, TaskRequirements.of(kind)),
         )
     }
 
