@@ -36,3 +36,4 @@ Thumbs.db
 # 本地打包脚本与交付物
 tools/
 outputs/
+release.jks

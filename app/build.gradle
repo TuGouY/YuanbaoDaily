@@ -32,6 +32,15 @@ try {
     signingCertSha256 = ""
 }
 
+// 固定发布签名：GitHub Actions 每次都是全新环境，用 debug 签名会导致
+// 每次构建的证书都不同，用户只能卸载重装。所以这里优先用仓库外/CI 注入的
+// release.jks，找不到才退回 debug 签名（仅本地调试用）。
+def releaseKeystore = file('release.jks')
+def hasReleaseKeystore = releaseKeystore.exists()
+def ksPassword = System.getenv('KEYSTORE_PASSWORD') ?: ''
+def keyPassword = System.getenv('KEY_PASSWORD') ?: ksPassword
+def keyAliasName = System.getenv('KEY_ALIAS') ?: 'yuanbaodaily'
+
 android {
     namespace 'me.codex.yuanbaodaily'
     compileSdk 34
@@ -82,6 +91,17 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore && ksPassword) {
+            create('release') {
+                storeFile releaseKeystore
+                storePassword ksPassword
+                keyAlias keyAliasName
+                keyPassword keyPassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix '.debug'
@@ -95,7 +115,11 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.debug
+            signingConfig(
+                (hasReleaseKeystore && ksPassword)
+                    ? signingConfigs.getByName('release')
+                    : signingConfigs.debug
+            )
         }
     }
 

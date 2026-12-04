@@ -49,7 +49,24 @@ jobs:
       - name: Unit tests
         run: ./gradlew testXposedDebugUnitTest testLiteDebugUnitTest --stacktrace
 
+      # 固定签名：把仓库 Secrets 里的 keystore 还原成 app/release.jks。
+      # 没有配置 secret 时跳过，构建会退回 debug 签名（每次证书都会变，仅用于预览）。
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+            echo "keystore ready: $(stat -c%s app/release.jks) bytes"
+          else
+            echo "::warning::未配置 KEYSTORE_BASE64，本次将使用 debug 签名（用户需卸载重装）"
+          fi
+
       - name: Build release APKs
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: ./gradlew assembleXposedRelease assembleLiteRelease --stacktrace
 
       - name: Rename artifacts
