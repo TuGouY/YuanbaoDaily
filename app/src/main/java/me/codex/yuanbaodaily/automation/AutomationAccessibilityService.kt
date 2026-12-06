@@ -1638,6 +1638,42 @@ class AutomationAccessibilityService : AccessibilityService() {
      *
      * 找不到就返回 false —— 不做任何坐标兜底（"宁可不点，也不误触"）。
      */
+    /** 按 label 找到可点节点并直接派发 ACTION_CLICK（不经屏幕坐标）。 */
+    private fun clickNodeByLabel(roots: List<AccessibilityNodeInfo>, label: String): Boolean {
+        for (root in roots) {
+            val target = findClickableByLabel(root, label, 0) ?: continue
+            val ok = runCatching {
+                target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
+
+    private fun findClickableByLabel(
+        node: AccessibilityNodeInfo,
+        label: String,
+        depth: Int,
+    ): AccessibilityNodeInfo? {
+        if (depth > 40) return null
+        val text = node.text?.toString().orEmpty()
+        val desc = node.contentDescription?.toString().orEmpty()
+        if (text.contains(label) || desc.contains(label)) {
+            var current: AccessibilityNodeInfo? = node
+            var up = 0
+            while (current != null && up < 5) {
+                if (current.isClickable) return current
+                current = runCatching { current.parent }.getOrNull()
+                up++
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            findClickableByLabel(child, label, depth + 1)?.let { return it }
+        }
+        return null
+    }
+
     private fun tapNodeByLabel(roots: List<AccessibilityNodeInfo>, label: String): Boolean {
         if (label.isBlank()) return false
         val candidates = mutableListOf<Pair<Rect, Boolean>>()
@@ -1655,6 +1691,13 @@ class AutomationAccessibilityService : AccessibilityService() {
             compareByDescending<Pair<Rect, Boolean>> { it.second }
                 .thenBy { it.first.width().toLong() * it.first.height() },
         )
+        // **先走节点点击，再退回坐标。**
+        // 节点点击是直接派给该 View 的，不经过屏幕命中测试 ——
+        // 横幅通知盖在上面也抢不走。真机上最容易被横幅吃掉的就是顶部抽屉入口。
+        if (clickNodeByLabel(roots, label)) {
+            AndroidLog.d(TAG, "tapNodeByLabel 节点点击成功 label=$label")
+            return true
+        }
         val (rect, clickable) = ranked.first()
         AndroidLog.d(
             TAG,
@@ -2620,10 +2663,15 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatchGestureLogged(gesture: GestureDescription, label: String): Boolean {
+        // **冷却期内所有手势都等**，不再只保护顶部。
+        // 原因：横幅高度随系统字体缩放变化，位置也可能因 ROM 不同而下移，
+        // 按比例圈"顶部 20%"既挡不全也会误伤。宁可整体等 3~5 秒，
+        // 也不要在横幅存在时往屏幕上按 —— 那一下就会跳进别的 App。
         val quietLeft = notificationQuietUntil - SystemClock.uptimeMillis()
-        if (quietLeft > 0 && gestureTopY(gesture) < displayHeightPx() * TOP_GUARD_FRACTION) {
-            AndroidLog.w(TAG, "banner 冷却中(${quietLeft}ms)，手势落在顶部区域 → 延后 $label")
-            SystemClock.sleep(minOf(quietLeft, NOTIFICATION_QUIET_MS))
+        if (quietLeft > 0) {
+            val wait = minOf(quietLeft, NOTIFICATION_QUIET_MS)
+            AndroidLog.w(TAG, "banner 冷却中(${quietLeft}ms) → 全部手势延后 ${wait}ms ($label)")
+            SystemClock.sleep(wait)
         }
         val intruder = foreignAppInFront()
         if (intruder != null) {
