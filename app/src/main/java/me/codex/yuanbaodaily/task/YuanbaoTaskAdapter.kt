@@ -729,6 +729,34 @@ internal class YuanbaoTaskAdapter(
      * root 版直接从注入的宿主拿（零成本）；免 root 版没有宿主对象，
      * 只好从无障碍快照里读（一次 binder 调用）。
      */
+    /**
+     * 前台是不是被别的 App 抢走了（典型场景：执行中来了微信/QQ 的横幅通知）。
+     *
+     * 横幅是系统级浮层，点击会被它吃掉并打开对应 App，之后的滑动就全落在那个 App 里，
+     * 用户看到的就是"误触到微信，然后反复上下滑"。
+     *
+     * 判定口径故意放宽：系统 UI（通知栏/音量条）、桌面都不算异常，
+     * 只有**第三方 App 顶到前台**才判定为被打断，避免把正常过渡误判成故障。
+     */
+    /** 被通知打断后把元宝拉回前台：两种风味路径不同，这里统一。 */
+    private fun recoverHostFromInterruption(source: String) {
+        if (BuildConfig.STANDALONE) {
+            ensureHostForeground(source)
+        } else {
+            runCatching { launchHostPackage() }
+            pause(1_200L)
+        }
+    }
+
+    private fun foreignAppInFront(): Boolean {
+        val activity = currentActivityName()
+        if (activity.isBlank()) return false
+        if (activity.startsWith(HOST_PACKAGE)) return false
+        if (activity.startsWith("com.android.systemui")) return false
+        if (activity.contains("launcher", ignoreCase = true)) return false
+        return true
+    }
+
     private fun currentActivityName(): String {
         resumedActivity?.javaClass?.name?.let { return it }
         return runCatching { AutomationBridge.snapshot(context).activity }.getOrDefault("")
@@ -802,6 +830,11 @@ internal class YuanbaoTaskAdapter(
         // 位置兜底必误触，所以宁可找不到也不猜坐标。
         var lastText = readScreenText(logSample = false)
         for (step in 1..MAX_CTA_SWIPES) {
+            if (foreignAppInFront()) {
+                Log.w("${task.title}: 前台被其它 App 抢走（多半是横幅通知）→ 停止滑动，拉回元宝")
+                recoverHostFromInterruption("cta-interrupted")
+                return false
+            }
             if (!AutomationBridge.scrollForward(context)) break
             pause(PROGRESS_SWIPE_PAUSE_MS)
             if (tryClickCta(task, cta)) {
@@ -5204,6 +5237,8 @@ internal class YuanbaoTaskAdapter(
     }
 
     private companion object {
+        /** 宿主包名；用于判断前台是不是被别的 App 抢走。 */
+        const val HOST_PACKAGE = "com.tencent.hunyuan.app.chat"
         const val TARGET_PACKAGE = "com.tencent.hunyuan.app.chat"
         const val MAX_TEXT = 50_000
         const val MINE_X = 0.842f
