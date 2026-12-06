@@ -1912,6 +1912,23 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     private val HOST_PACKAGE = "com.tencent.hunyuan.app.chat"
 
+    /** 允许出现在前台、且不阻断手势的包名前缀（系统 UI、权限弹窗、厂商安全中心等）。 */
+    private val ALLOWED_FOREIGN_PREFIXES = listOf(
+        "com.android.systemui",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.android.settings",
+        "com.miui.",
+        "com.coloros.",
+        "com.oplus.",
+        "com.vivo.",
+        "com.huawei.",
+        "com.hihonor.",
+        "com.tencent.hunyuan",
+        "me.codex.yuanbaodaily",
+    )
+
     /**
      * 从无障碍树里解析输入栏几何（输入框 + 同行按钮）。
      *
@@ -2546,7 +2563,33 @@ class AutomationAccessibilityService : AccessibilityService() {
         ACTION_TAP_WRITING_SEND,
     )
 
+    /**
+     * 当前真正抢到前台的是不是「第三方 App」。
+     *
+     * 用在手势派发的最后一道关口：执行中来了微信/QQ 横幅，点击会被浮层吃掉并打开对方 App，
+     * 之后模块继续按坐标点、按屏幕滑，全部落在那个 App 里 —— 用户看到的就是
+     * "误触到微信，然后反复上下滑"。这里直接把手势掐掉，宁可不点。
+     *
+     * 允许清单按包名前缀放行：系统 UI、权限弹窗、厂商安全中心、宿主自身、模块自身。
+     * 只拦真正的第三方 App，避免把系统过渡动画误判成异常（历史上就是栽在这一步）。
+     */
+    private fun foreignAppInFront(): String? {
+        val pkg = runCatching {
+            windows.firstOrNull { it.isActive }?.root?.packageName?.toString()
+        }.getOrNull() ?: return null
+        if (pkg == HOST_PACKAGE) return null
+        if (pkg == packageName) return null
+        if (ALLOWED_FOREIGN_PREFIXES.any { pkg.startsWith(it) }) return null
+        return pkg
+    }
+
     private fun dispatchGestureLogged(gesture: GestureDescription, label: String): Boolean {
+        val intruder = foreignAppInFront()
+        if (intruder != null) {
+            AndroidLog.w(TAG, "gesture blocked: 前台是第三方 App($intruder)，不发手势 ($label)")
+            TapTrace.record("blocked_foreign", -1, -1, intruder)
+            return false
+        }
         val accepted = runCatching {
             dispatchGesture(
                 gesture,
