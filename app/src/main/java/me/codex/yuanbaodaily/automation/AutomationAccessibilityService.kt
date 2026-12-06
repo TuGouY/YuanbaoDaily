@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Point
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -91,6 +92,16 @@ class AutomationAccessibilityService : AccessibilityService() {
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val current = event ?: return
+        // 任何第三方 App 发通知都会在顶部弹横幅。横幅是系统浮层，
+        // 点击那一刻前台**仍是元宝**，事后检查抓不到 —— 只能提前把它当"危险期"。
+        if (current.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+            val from = current.packageName?.toString().orEmpty()
+            if (from.isNotBlank() && from != HOST_PACKAGE && from != packageName) {
+                notificationQuietUntil = SystemClock.uptimeMillis() + NOTIFICATION_QUIET_MS
+                AndroidLog.w(TAG, "notification from $from → 顶部暂停点击 ${NOTIFICATION_QUIET_MS}ms")
+            }
+            return
+        }
         val packageName = current.packageName?.toString().orEmpty()
         if (packageName.isNotBlank() && !isTransientWindowPackage(packageName)) {
             lastActivePackage = packageName
@@ -1912,6 +1923,15 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     private val HOST_PACKAGE = "com.tencent.hunyuan.app.chat"
 
+    /** 收到第三方通知后，顶部区域暂停点击的时长（横幅一般 3~5 秒自动消失）。 */
+    private val NOTIFICATION_QUIET_MS = 4_500L
+    /** 顶部多少比例内算"可能被横幅盖住"。 */
+    private val TOP_GUARD_FRACTION = 0.20f
+
+    /** 通知冷却截止时间（uptimeMillis）。 */
+    @Volatile
+    private var notificationQuietUntil = 0L
+
     /** 允许出现在前台、且不阻断手势的包名前缀（系统 UI、权限弹窗、厂商安全中心等）。 */
     private val ALLOWED_FOREIGN_PREFIXES = listOf(
         "com.android.systemui",
@@ -2583,7 +2603,28 @@ class AutomationAccessibilityService : AccessibilityService() {
         return pkg
     }
 
+    /** 手势路径的最高点（用来判断会不会落在顶部横幅区域）。 */
+    private fun gestureTopY(gesture: GestureDescription): Float {
+        var top = Float.MAX_VALUE
+        for (i in 0 until gesture.strokeCount) {
+            val bounds = RectF()
+            runCatching { gesture.getStroke(i).path.computeBounds(bounds, true) }
+            if (bounds.top < top) top = bounds.top
+        }
+        return if (top == Float.MAX_VALUE) Float.MAX_VALUE else top
+    }
+
+    private fun displayHeightPx(): Int {
+        val (_, h) = displaySize()
+        return h
+    }
+
     private fun dispatchGestureLogged(gesture: GestureDescription, label: String): Boolean {
+        val quietLeft = notificationQuietUntil - SystemClock.uptimeMillis()
+        if (quietLeft > 0 && gestureTopY(gesture) < displayHeightPx() * TOP_GUARD_FRACTION) {
+            AndroidLog.w(TAG, "banner 冷却中(${quietLeft}ms)，手势落在顶部区域 → 延后 $label")
+            SystemClock.sleep(minOf(quietLeft, NOTIFICATION_QUIET_MS))
+        }
         val intruder = foreignAppInFront()
         if (intruder != null) {
             AndroidLog.w(TAG, "gesture blocked: 前台是第三方 App($intruder)，不发手势 ($label)")
