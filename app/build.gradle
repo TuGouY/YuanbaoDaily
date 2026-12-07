@@ -32,6 +32,14 @@ try {
     signingCertSha256 = ""
 }
 
+// 固定发布签名：本地与 CI 都用同一个 release.jks（不在仓库里）。
+// 找不到密钥文件或缺密码时退回 debug 签名，仅用于临时调试。
+def releaseKeystore = file('release.jks')
+def hasReleaseKeystore = releaseKeystore.exists()
+def ksPassword = System.getenv('KEYSTORE_PASSWORD') ?: ''
+def keyPassword = System.getenv('KEY_PASSWORD') ?: ksPassword
+def keyAliasName = System.getenv('KEY_ALIAS') ?: 'yuanbaodaily'
+
 android {
     namespace 'me.codex.yuanbaodaily'
     compileSdk 34
@@ -48,8 +56,8 @@ android {
         // （那是模拟器架构；本模块要跑在真手机上）。实测四架构 39MB → 两架构 17MB。
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
         // 两个风味共享版本号；具体 applicationId 见 flavor。
-        versionCode 4044
-        versionName "1.6.5"
+        versionCode 4045
+        versionName "1.6.6"
         // 签名证书指纹，供 IntegrityGuard 做防重签校验（为空则运行期跳过校验）。
         buildConfigField 'String', 'SIGNING_CERT_SHA256', "\"${signingCertSha256}\""
     }
@@ -82,6 +90,17 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore && ksPassword) {
+            create('release') {
+                setStoreFile(releaseKeystore)
+                setStorePassword(ksPassword)
+                setKeyAlias(keyAliasName)
+                setKeyPassword(keyPassword)
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix '.debug'
@@ -95,7 +114,11 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.debug
+            signingConfig(
+                (hasReleaseKeystore && ksPassword)
+                    ? signingConfigs.getByName('release')
+                    : signingConfigs.debug
+            )
         }
     }
 
