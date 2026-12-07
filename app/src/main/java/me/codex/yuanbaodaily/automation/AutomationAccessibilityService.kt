@@ -1,6 +1,7 @@
 package me.codex.yuanbaodaily.automation
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Point
@@ -13,6 +14,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log as AndroidLog
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -48,6 +50,14 @@ class AutomationAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         AndroidLog.d(TAG, "accessibility service connected")
+        // 申请**全系统按键过滤**，用于"连按三次音量减"急停。
+        // 这是唯一能拿到音量键的通道：普通应用收不到音量键，辅助功能可以。
+        applyKeyFilterFlag("connect")
+        // 有些 ROM 在 onServiceConnected 里还拿不到 serviceInfo，1 秒后补一次。
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+            { applyKeyFilterFlag("retry-1s") },
+            1_000L,
+        )
         // The host cannot look this package up (package visibility) and it also
         // loses the binder whenever its process restarts, so offer it again and
         // again while the service is alive.
@@ -110,6 +120,43 @@ class AutomationAccessibilityService : AccessibilityService() {
             val className = current.className?.toString().orEmpty()
             if (className.isNotBlank()) lastActiveActivity = className
         }
+    }
+
+    /** 申请按键过滤（音量减×3 急停）。拿不到 serviceInfo 时留日志，便于排障。 */
+    private fun applyKeyFilterFlag(source: String) {
+        val info = serviceInfo
+        if (info == null) {
+            AndroidLog.w(TAG, "按键过滤申请失败($source): serviceInfo 为空")
+            return
+        }
+        if (info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS != 0) {
+            AndroidLog.d(TAG, "按键过滤已在位($source)")
+            return
+        }
+        info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        serviceInfo = info
+        AndroidLog.d(TAG, "已申请按键过滤($source)")
+    }
+
+    /** 连按三次音量减 → 急停。窗口 1.5 秒，超过就重新计数。 */
+    private var volumeDownCount = 0
+    private var volumeDownLastAt = 0L
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        val now = SystemClock.uptimeMillis()
+        volumeDownCount = if (now - volumeDownLastAt <= VOLUME_STOP_WINDOW_MS) volumeDownCount + 1 else 1
+        volumeDownLastAt = now
+        if (volumeDownCount < 3) {
+            // 前两次**照常把音量调小**（返回 false），用户不会觉得按键失灵。
+            return false
+        }
+        volumeDownCount = 0
+        EmergencyStop.trigger("volume-down x3")
+        AndroidLog.w(TAG, "音量减三连击 → 急停")
+        // 第三次吃掉，避免顺手把音量调到 0。
+        return true
     }
 
     override fun onInterrupt() = Unit
@@ -1968,6 +2015,8 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     /** 收到第三方通知后，顶部区域暂停点击的时长（横幅一般 3~5 秒自动消失）。 */
     private val NOTIFICATION_QUIET_MS = 4_500L
+    /** 三连音量减的判定窗口。 */
+    private val VOLUME_STOP_WINDOW_MS = 1_500L
     /** 顶部多少比例内算"可能被横幅盖住"。 */
     private val TOP_GUARD_FRACTION = 0.20f
 
@@ -2282,6 +2331,46 @@ class AutomationAccessibilityService : AccessibilityService() {
         return ok
     }
 
+    /** 收集落点附近的文字与可点容器，判断是否被前景层遮挡。 */
+    private fun blockingOverlayAt(x: Int, y: Int): String? {
+        val (w, h) = displaySize()
+        if (w <= 0 || h <= 0) return null
+        val labels = mutableListOf<Occlusion.Label>()
+        val containers = mutableListOf<Occlusion.Container>()
+        for (root in allRoots()) collectOcclusionNodes(root, x, y, labels, containers, 0)
+        if (labels.isEmpty() || containers.isEmpty()) return null
+        return Occlusion.coveringOverlay(labels, containers, x, y, w.toLong() * h)
+    }
+
+    private fun collectOcclusionNodes(
+        node: AccessibilityNodeInfo,
+        x: Int,
+        y: Int,
+        labels: MutableList<Occlusion.Label>,
+        containers: MutableList<Occlusion.Container>,
+        depth: Int,
+    ) {
+        if (depth > 40) return
+        val bounds = Rect().also(node::getBoundsInScreen)
+        if (bounds.width() > 0 && bounds.height() > 0 &&
+            x in bounds.left..bounds.right && y in bounds.top..bounds.bottom
+        ) {
+            val box = Occlusion.Box(bounds.left, bounds.top, bounds.right, bounds.bottom)
+            if (node.isEnabled) {
+                val text = node.text?.toString()?.trim().orEmpty()
+                val desc = node.contentDescription?.toString()?.trim().orEmpty()
+                if (text.isNotEmpty() || desc.isNotEmpty()) {
+                    labels.add(Occlusion.Label("$text$desc", box))
+                }
+                if (node.isClickable) containers.add(Occlusion.Container(box))
+            }
+        }
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            collectOcclusionNodes(child, x, y, labels, containers, depth + 1)
+        }
+    }
+
     private fun tapAt(x: Float, y: Float): Boolean {
         if (!x.isFinite() || !y.isFinite()) return false
         // **落点必须在屏幕内**（1.1.6 新增的通用安全网）。
@@ -2304,6 +2393,16 @@ class AutomationAccessibilityService : AccessibilityService() {
                     "（多半是侧栏/抽屉没关，主窗口被推出屏幕 → 几何不可信）",
             )
             TapTrace.record("refused_offscreen", x.toInt(), y.toInt(), "screen=${screenW}x$screenH")
+            return false
+        }
+        // **落点被浮层盖住就不点**（领奖弹窗、系统提示、通知横幅都算）。
+        // 判据是纯几何的：同一点压着两个以上不同文字 + 两个以上可点容器。
+        blockingOverlayAt(x.toInt(), y.toInt())?.let { covered ->
+            AndroidLog.w(
+                TAG,
+                "拒绝点击：落点(${x.toInt()},${y.toInt()}) 被前景层盖住，可见文字=\"$covered\"",
+            )
+            TapTrace.record("blocked_overlay", x.toInt(), y.toInt(), covered)
             return false
         }
         // 恢复"原样直接点"：之前新加的钳制/前台闸反而导致退出与误点（用户实测 ✗）。
@@ -2672,6 +2771,10 @@ class AutomationAccessibilityService : AccessibilityService() {
             val wait = minOf(quietLeft, NOTIFICATION_QUIET_MS)
             AndroidLog.w(TAG, "banner 冷却中(${quietLeft}ms) → 全部手势延后 ${wait}ms ($label)")
             SystemClock.sleep(wait)
+        }
+        if (EmergencyStop.isRequested) {
+            AndroidLog.w(TAG, "gesture blocked: 已急停，不发手势 ($label)")
+            return false
         }
         val intruder = foreignAppInFront()
         if (intruder != null) {

@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import me.codex.yuanbaodaily.automation.AutomationGate
+import me.codex.yuanbaodaily.automation.EmergencyStop
+import me.codex.yuanbaodaily.automation.VolumeStopWatcher
 import me.codex.yuanbaodaily.config.RunRequest
 import me.codex.yuanbaodaily.config.YuanbaoSharedStore
 import me.codex.yuanbaodaily.hook.Log
@@ -28,6 +30,9 @@ internal class DailyTaskRunner(
     private val context: Context,
     private val adapter: YuanbaoTaskAdapter,
 ) {
+    /** 本轮中止原因；非空则不再执行后续任务。 */
+    private var passAbortReason: TaskFailReason? = null
+
     private companion object {
         const val CONFIG_PREFS = "yuanbao_daily_config"
         const val STATE_LAST_REQUEST_ID = "last_consumed_request_id"
@@ -276,6 +281,7 @@ internal class DailyTaskRunner(
         } catch (t: Throwable) {
             Log.e("daily pass failed", t)
         } finally {
+            VolumeStopWatcher.stop()
             if (scheduledDay != null) {
                 val finished = schedulePolicy.recordFinished(
                     state = loadScheduleState(),
@@ -308,6 +314,11 @@ internal class DailyTaskRunner(
             if (me.codex.yuanbaodaily.security.IntegrityGuard.blocksAutomation(context)) {
                 return false
             }
+            // 新一轮开始：清掉上一轮的急停状态（用户按三下是停"这一次"，不是永久禁用）。
+            EmergencyStop.reset()
+            passAbortReason = null
+            // 执行期间监听"音量减三连击"（轮询音量值，不依赖按键过滤）。
+            VolumeStopWatcher.start(context)
             // 新一轮开始：模板任务回到"怎么简单怎么来"的默认策略。
             runCatching { adapter.resetTemplatePolicy() }
             // 1) 先看今天的完成度：我们 → 福利中心
@@ -319,7 +330,17 @@ internal class DailyTaskRunner(
                 return true
             }
             // 2) 逐项执行：执行一项 → 等 10s → 回到“我们→福利中心”复核 → 未完成就补做
-            for (task in pending) runTaskUntilDone(task)
+            for (task in pending) {
+                if (EmergencyStop.isRequested) {
+                    Log.w("daily pass: 已急停，剩余任务不再执行")
+                    break
+                }
+                runTaskUntilDone(task)
+                if (passAbortReason != null) {
+                    Log.w("daily pass: ${passAbortReason} → 中止本轮剩余任务")
+                    break
+                }
+            }
             // 3) 收尾复核
             openWelfareAndSync("pass_finished")
             // **「没读到」不等于「没做完」。**
@@ -381,7 +402,17 @@ internal class DailyTaskRunner(
             Log.d("${task.kind.title}: 待完成 ${before}/${TaskRequirements.of(task.kind)}，第 $attempt/$maxAttempts 次执行")
             val result = runCatching { adapter.perform(task.kind, attempt) }
                 .onFailure { Log.e("${task.kind.title}: adapter exception", it) }
-                .getOrDefault(TaskActionResult(false, null))
+                .getOrDefault(TaskActionResult(false, null, TaskFailReason.TECHNICAL))
+            if (result.reason == TaskFailReason.EMERGENCY_STOP) {
+                passAbortReason = TaskFailReason.EMERGENCY_STOP
+                Log.w("${task.kind.title}: 用户急停，立即结束本轮")
+                return
+            }
+            if (result.reason == TaskFailReason.MANUAL_BLOCK) {
+                passAbortReason = TaskFailReason.MANUAL_BLOCK
+                Log.w("${task.kind.title}: 人工阻塞（登录/验证/扫码），本轮到此为止，不再重试")
+                return
+            }
             Log.d(
                 "${task.kind.title}: actionStarted=${result.actionStarted} " +
                     "等待 ${VERIFY_DELAY_MS / 1_000}s 后回到“我们→福利中心”复核",

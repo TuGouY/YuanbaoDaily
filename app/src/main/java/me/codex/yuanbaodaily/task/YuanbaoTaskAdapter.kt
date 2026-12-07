@@ -24,6 +24,7 @@ import android.widget.TextView
 import me.codex.yuanbaodaily.BuildConfig
 import me.codex.yuanbaodaily.automation.AccessibilityPackagePolicy
 import me.codex.yuanbaodaily.automation.AutomationBridge
+import me.codex.yuanbaodaily.automation.EmergencyStop
 import me.codex.yuanbaodaily.automation.AutomationGate
 import me.codex.yuanbaodaily.automation.BlockingDialog
 import me.codex.yuanbaodaily.automation.ComposerState
@@ -50,9 +51,25 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** 失败分类：决定"该不该重试"，而不是一律重试。 */
+internal enum class TaskFailReason {
+    /** 正常完成或还在推进。 */
+    NONE,
+
+    /** 登录、验证码、扫码、实名等 —— 重试一万次也不会自己好，必须人工处理。 */
+    MANUAL_BLOCK,
+
+    /** 用户按了音量减三连击，主动叫停。 */
+    EMERGENCY_STOP,
+
+    /** 页面没到位、元素找不到等技术性失败，值得重试。 */
+    TECHNICAL,
+}
+
 internal data class TaskActionResult(
     val actionStarted: Boolean,
     val confirmedProgress: Int?,
+    val reason: TaskFailReason = TaskFailReason.NONE,
 )
 
 /** Drives the host's real task pages and trusts only server-rendered progress. */
@@ -182,7 +199,15 @@ internal class YuanbaoTaskAdapter(
     fun observedKinds(): Set<DailyTaskKind> = observedKinds
 
     fun perform(task: DailyTaskKind, attempt: Int): TaskActionResult {
+        if (EmergencyStop.isRequested) {
+            Log.d("${task.title}: 已急停，跳过本次执行")
+            return TaskActionResult(false, null, TaskFailReason.EMERGENCY_STOP)
+        }
         ensureAccessibilityReady("perform:${task.id}")
+        if (manualBlockerVisible()) {
+            Log.w("${task.title}: 页面要求登录/验证/扫码 → 归类为人工阻塞，不重试")
+            return TaskActionResult(false, null, TaskFailReason.MANUAL_BLOCK)
+        }
         // 每轮新的执行（attempt=1）重新点起：同一天二次运行也该能再点一遍卡片。
         if (task == DailyTaskKind.ASK && attempt <= 1) {
             usedQuizCards.clear()
@@ -830,6 +855,10 @@ internal class YuanbaoTaskAdapter(
         // 位置兜底必误触，所以宁可找不到也不猜坐标。
         var lastText = readScreenText(logSample = false)
         for (step in 1..MAX_CTA_SWIPES) {
+            if (EmergencyStop.isRequested) {
+                Log.w("${task.title}: 已急停，停止滑动")
+                return false
+            }
             if (foreignAppInFront()) {
                 Log.w("${task.title}: 前台被其它 App 抢走（多半是横幅通知）→ 停止滑动，拉回元宝")
                 recoverHostFromInterruption("cta-interrupted")
@@ -873,6 +902,34 @@ internal class YuanbaoTaskAdapter(
                 "不做位置兜底（避免误触去邀请）",
         )
         return false
+    }
+
+    /**
+     * 是否停在"人工才能过"的页面：登录、验证码、扫码、实名、协议弹窗。
+     *
+     * 这类页面重试没有意义，只会让调度器白跑三轮，还会在用户手机上反复弹窗。
+     */
+    /**
+     * 动作后的"证据"等待：不 sleep 固定时间就假设成功，而是轮询到某个断言成立。
+     *
+     * 名字里的 evidence 对应参考实现的 `_entry_evidence`：点完入口要有客观证据
+     * （页面标识、计数变化、目标节点出现），拿不到就算失败，交给上层重试。
+     */
+    private fun awaitEvidence(desc: String, timeoutMs: Long, predicate: () -> Boolean): Boolean {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (EmergencyStop.isRequested) return false
+            if (runCatching(predicate).getOrDefault(false)) return true
+            pause(300L)
+        }
+        Log.d("evidence timeout: $desc (${timeoutMs}ms)")
+        return false
+    }
+
+    private fun manualBlockerVisible(): Boolean {
+        val text = readScreenText(logSample = false)
+        if (text.isBlank()) return false
+        return MANUAL_BLOCK_PATTERNS.any { text.contains(it) }
     }
 
     /**
@@ -5239,6 +5296,17 @@ internal class YuanbaoTaskAdapter(
     private companion object {
         /** 宿主包名；用于判断前台是不是被别的 App 抢走。 */
         const val HOST_PACKAGE = "com.tencent.hunyuan.app.chat"
+
+        /** 人工阻塞页面的特征文案。 */
+        val MANUAL_BLOCK_PATTERNS = listOf(
+            "登录体验更多功能",
+            "登录后可",
+            "验证码",
+            "扫码登录",
+            "请完成验证",
+            "实名认证",
+            "拖动滑块",
+        )
         const val TARGET_PACKAGE = "com.tencent.hunyuan.app.chat"
         const val MAX_TEXT = 50_000
         const val MINE_X = 0.842f
