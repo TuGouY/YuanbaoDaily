@@ -14,13 +14,38 @@ apply plugin: 'org.jetbrains.kotlin.android'
  *
  * 拿不到 keystore 时留空，运行期退化为"不判断"——不能让校验把正常构建搞挂。
  */
+// 固定发布签名：本地与 CI 都用同一个 release.jks（不在仓库里）。
+// 找不到密钥文件或缺密码时退回 debug 签名，仅用于临时调试。
+def releaseKeystore = file('release.jks')
+def hasReleaseKeystore = releaseKeystore.exists()
+def ksPassword = System.getenv('KEYSTORE_PASSWORD') ?: ''
+def keyPassword = System.getenv('KEY_PASSWORD') ?: ksPassword
+def keyAliasName = System.getenv('KEY_ALIAS') ?: 'yuanbaodaily'
+def useReleaseSigning = hasReleaseKeystore && ksPassword
+
 def signingCertSha256 = ""
 try {
-    def debugStore = new File(System.getProperty("user.home"), ".android/debug.keystore")
-    if (debugStore.isFile()) {
+    // **必须按"这次真正会用的密钥"算**，否则 BuildConfig 里存的是 A 证书，
+    // 实际装的是 B 证书，IntegrityGuard 会把自己的包判成"被重签"直接停跑。
+    File usedStore = null
+    String usedPass = null
+    String usedAlias = null
+    if (useReleaseSigning) {
+        usedStore = releaseKeystore
+        usedPass = ksPassword
+        usedAlias = keyAliasName
+    } else {
+        def debugStore = new File(System.getProperty("user.home"), ".android/debug.keystore")
+        if (debugStore.isFile()) {
+            usedStore = debugStore
+            usedPass = "android"
+            usedAlias = "androiddebugkey"
+        }
+    }
+    if (usedStore != null) {
         def keyStore = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType())
-        debugStore.withInputStream { keyStore.load(it, "android".toCharArray()) }
-        def cert = keyStore.getCertificate("androiddebugkey")
+        usedStore.withInputStream { keyStore.load(it, usedPass.toCharArray()) }
+        def cert = keyStore.getCertificate(usedAlias)
         if (cert != null) {
             signingCertSha256 = java.security.MessageDigest.getInstance("SHA-256")
                 .digest(cert.getEncoded())
@@ -31,14 +56,6 @@ try {
 } catch (Throwable ignored) {
     signingCertSha256 = ""
 }
-
-// 固定发布签名：本地与 CI 都用同一个 release.jks（不在仓库里）。
-// 找不到密钥文件或缺密码时退回 debug 签名，仅用于临时调试。
-def releaseKeystore = file('release.jks')
-def hasReleaseKeystore = releaseKeystore.exists()
-def ksPassword = System.getenv('KEYSTORE_PASSWORD') ?: ''
-def keyPassword = System.getenv('KEY_PASSWORD') ?: ksPassword
-def keyAliasName = System.getenv('KEY_ALIAS') ?: 'yuanbaodaily'
 
 android {
     namespace 'me.codex.yuanbaodaily'
