@@ -198,7 +198,14 @@ internal class YuanbaoTaskAdapter(
      */
     fun observedKinds(): Set<DailyTaskKind> = observedKinds
 
-    fun perform(task: DailyTaskKind, attempt: Int): TaskActionResult {
+    fun perform(task: DailyTaskKind, attempt: Int): TaskActionResult = try {
+        performInner(task, attempt)
+    } catch (_: EmergencyAbort) {
+        Log.w("${task.title}: 急停中断，放弃当前动作")
+        TaskActionResult(false, null, TaskFailReason.EMERGENCY_STOP)
+    }
+
+    private fun performInner(task: DailyTaskKind, attempt: Int): TaskActionResult {
         if (EmergencyStop.isRequested) {
             Log.d("${task.title}: 已急停，跳过本次执行")
             return TaskActionResult(false, null, TaskFailReason.EMERGENCY_STOP)
@@ -5273,10 +5280,18 @@ internal class YuanbaoTaskAdapter(
     private fun sample(value: String, max: Int): String =
         value.take(max).replace('\n', '|').replace('\r', '|')
 
-    private fun pause(milliseconds: Long) = try {
-        Thread.sleep(milliseconds)
-    } catch (_: InterruptedException) {
-        Thread.currentThread().interrupt()
+    /** 急停时用来把整条调用栈顶出来，代价最小、覆盖面最大。 */
+    private class EmergencyAbort : RuntimeException("emergency stop")
+
+    private fun pause(milliseconds: Long) {
+        // 等待点遍布整个流程（导航重试、弹窗轮询、发送等待），
+        // 急停时从这里抛出，一路展开到 perform()，避免继续空转几十秒。
+        if (EmergencyStop.isRequested) throw EmergencyAbort()
+        try {
+            Thread.sleep(milliseconds)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
     }
 
     private fun <T> onMain(block: () -> T): T? {
