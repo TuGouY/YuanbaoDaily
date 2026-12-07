@@ -53,6 +53,9 @@ class AutomationAccessibilityService : AccessibilityService() {
         // 申请**全系统按键过滤**，用于"连按三次音量减"急停。
         // 这是唯一能拿到音量键的通道：普通应用收不到音量键，辅助功能可以。
         applyKeyFilterFlag("connect")
+        // 音量急停常驻：服务活着就能用，不必等任务开始。
+        // 只有"1.5 秒内连续下调三次"才会触发，平时不打扰用户。
+        runCatching { VolumeStopWatcher.start(applicationContext) }
         // 有些 ROM 在 onServiceConnected 里还拿不到 serviceInfo，1 秒后补一次。
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
             { applyKeyFilterFlag("retry-1s") },
@@ -204,6 +207,12 @@ class AutomationAccessibilityService : AccessibilityService() {
             if (switched) {
                 AndroidLog.w(TAG, "输入栏处于语音模式 → 已自动切回键盘 action=$action")
             }
+        }
+        // **急停总闸**：手势、节点点击、文字写入全部拦在这里。
+        // 只读动作放行（界面还要显示状态），任何"会改变屏幕/输入框"的动作一律拒绝。
+        if (EmergencyStop.isRequested && action !in EMERGENCY_READONLY_ACTIONS) {
+            AndroidLog.w(TAG, "action blocked: 已急停，拒绝执行 $action")
+            return result(false)
         }
         return onMain(onMainTimeout()) {
             when (action) {
@@ -3166,6 +3175,9 @@ class AutomationAccessibilityService : AccessibilityService() {
         const val KEY_PICKER_VISIBLE = "picker_visible"
         const val KEY_WINDOWS = "windows"
         const val KEY_ACTIVITY = "activity"
+
+        /** 急停期间仍然允许的只读动作。 */
+        val EMERGENCY_READONLY_ACTIONS = setOf("read_text", "dump", "screen_size", "status", "ocr_text", "node_bounds")
 
         const val ACTION_READ_TEXT = "read_text"
         const val ACTION_DUMP = "dump"

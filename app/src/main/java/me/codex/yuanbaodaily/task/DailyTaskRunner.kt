@@ -180,6 +180,13 @@ internal class DailyTaskRunner(
             )
         }
         welfareSuppressedUntil = SystemClock.uptimeMillis() + WELFARE_COOLDOWN_MS
+        // 用户主动点"去执行" = 解除急停的唯一入口（哪怕上一轮还没退干净）。
+        EmergencyStop.bind(context)
+        if (EmergencyStop.isRequested) {
+            EmergencyStop.reset()
+            passAbortReason = null
+            Log.d("急停状态由用户重新点击执行解除（source=$taggedSource）")
+        }
         requestPass(force = true, source = taggedSource)
     }
 
@@ -258,6 +265,18 @@ internal class DailyTaskRunner(
         executor.execute { executeQueuedPass() }
     }
 
+    /**
+     * 急停之后，只有**用户在模块里点了"去执行"**才允许恢复。
+     *
+     * 定时任务、页面恢复、未知来源一律不清除急停 —— 否则用户按完三下，
+     * 十分钟后定时器又把任务跑起来，等于没停。
+     */
+    private fun userInitiatedRun(source: String): Boolean =
+        source.isNotBlank() &&
+            source != "daily_schedule" &&
+            source != "welfare_resumed" &&
+            source != "unknown"
+
     private fun executeQueuedPass() {
         val source: String
         val scheduledDay: Int?
@@ -270,6 +289,17 @@ internal class DailyTaskRunner(
             pendingScheduledDay = null
             pendingForcedPass = false
         }
+        EmergencyStop.bind(context)
+        if (EmergencyStop.isRequested) {
+            if (userInitiatedRun(source)) {
+                Log.d("急停状态由用户重新点击执行解除（source=$source）")
+                EmergencyStop.reset()
+            } else {
+                Log.w("急停中（source=$source）：本轮不执行，等待用户在模块里点\"去执行\"")
+                synchronized(lock) { passRunning = false }
+                return
+            }
+        }
         var passSucceeded = false
         try {
             Log.d("starting daily pass source=$source force=true")
@@ -281,7 +311,6 @@ internal class DailyTaskRunner(
         } catch (t: Throwable) {
             Log.e("daily pass failed", t)
         } finally {
-            VolumeStopWatcher.stop()
             if (scheduledDay != null) {
                 val finished = schedulePolicy.recordFinished(
                     state = loadScheduleState(),
@@ -314,8 +343,6 @@ internal class DailyTaskRunner(
             if (me.codex.yuanbaodaily.security.IntegrityGuard.blocksAutomation(context)) {
                 return false
             }
-            // 新一轮开始：清掉上一轮的急停状态（用户按三下是停"这一次"，不是永久禁用）。
-            EmergencyStop.reset()
             passAbortReason = null
             // 执行期间监听"音量减三连击"（轮询音量值，不依赖按键过滤）。
             VolumeStopWatcher.start(context)

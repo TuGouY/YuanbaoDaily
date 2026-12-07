@@ -1,6 +1,8 @@
 package me.codex.yuanbaodaily.automation
 
+import android.content.Context
 import android.os.SystemClock
+import me.codex.yuanbaodaily.config.YuanbaoSharedStore
 import me.codex.yuanbaodaily.hook.Log
 
 /**
@@ -26,13 +28,45 @@ internal object EmergencyStop {
     @Volatile
     private var source: String = ""
 
+    private const val PREFS = "yuanbao_daily_config"
+    private const val KEY_STOPPED = "emergency_stop"
+    private const val KEY_STOPPED_AT = "emergency_stop_at_sec"
+
+    @Volatile
+    private var appContext: Context? = null
+
     val isRequested: Boolean get() = requested
+
+    /**
+     * 绑定上下文并恢复上次的急停状态。
+     *
+     * 急停要**跨进程重启保持**：进程被系统杀掉后重新起来，如果状态丢了，
+     * 定时器会把任务又跑一遍 —— 用户按三下的意思就是"停住，等我再说"。
+     */
+    fun bind(context: Context) {
+        if (appContext == null) appContext = context.applicationContext
+        if (!requested) {
+            requested = runCatching {
+                YuanbaoSharedStore.getBoolean(appContext!!, PREFS, KEY_STOPPED, false)
+            }.getOrDefault(false)
+            if (requested) requestedAt = SystemClock.uptimeMillis()
+        }
+    }
 
     fun trigger(reason: String) {
         if (requested) return
         requested = true
         requestedAt = SystemClock.uptimeMillis()
         source = reason
+        appContext?.let { ctx ->
+            runCatching {
+                YuanbaoSharedStore.putBoolean(ctx, PREFS, KEY_STOPPED, true)
+                YuanbaoSharedStore.putInt(
+                    ctx, PREFS, KEY_STOPPED_AT,
+                    (System.currentTimeMillis() / 1000L).toInt(),
+                )
+            }
+        }
         Log.w("EmergencyStop: 已触发（$reason）→ 中止当前所有任务动作")
     }
 
@@ -40,6 +74,9 @@ internal object EmergencyStop {
         if (!requested) return
         requested = false
         source = ""
+        appContext?.let { ctx ->
+            runCatching { YuanbaoSharedStore.putBoolean(ctx, PREFS, KEY_STOPPED, false) }
+        }
         Log.d("EmergencyStop: 已复位，允许下一次执行")
     }
 
