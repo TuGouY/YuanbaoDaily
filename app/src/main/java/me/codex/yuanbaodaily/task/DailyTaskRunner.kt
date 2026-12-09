@@ -50,7 +50,7 @@ internal class DailyTaskRunner(
         const val SCHEDULE_RETRY_DELAY_MS = 30L * 60L * 1000L
 
         /** 每做完一项后等待多久，再回“我们→福利中心”复核（用户要求约 10 秒）。 */
-        const val VERIFY_DELAY_MS = 10_000L
+        const val VERIFY_DELAY_MS = 3_500L
         const val ASK_MAX_ATTEMPTS = 4
     }
 

@@ -17,14 +17,20 @@ import me.codex.yuanbaodaily.config.YuanbaoSharedStore
  */
 internal object TaskRequirements {
     private const val PREFS = "task_requirements"
-    private const val MIN_PLAUSIBLE = 2
-    private const val MAX_PLAUSIBLE = 5
+    /**
+     * 固定每项 3 次。
+     *
+     * 2026-12 反馈：绝大多数账号每项要 3 次，只有少数是 2 次。
+     * 之前"按页面 y 值动态判定"在部分账号上读不到或读错（页面滚动后 y 不在当前屏），
+     * 结果做到 2 次就停。与其猜，不如按多数账号的规则做满 3 次：
+     * 2 次的账号第 3 次会被服务端判为已完成后自然结束，代价只是一次空跑。
+     */
+    const val REQUIRED_PER_TASK = 3
 
     private val cache = mutableMapOf<DailyTaskKind, Int>()
 
-    /** 当前账号这一项要做几次。 */
-    fun of(kind: DailyTaskKind): Int =
-        cache[kind] ?: DEFAULT_TASKS.firstOrNull { it.kind == kind }?.required ?: 2
+    /** 当前账号这一项要做几次（固定 3）。 */
+    fun of(kind: DailyTaskKind): Int = REQUIRED_PER_TASK
 
     /** 五项合计，界面用来显示 x / 总数。 */
     fun total(): Int = DailyTaskKind.entries.sumOf { of(it) }
@@ -33,20 +39,20 @@ internal object TaskRequirements {
      * 从页面读到一个 `x/y` 时调用。值有变化返回 true（便于打日志）。
      */
     fun observe(context: Context, kind: DailyTaskKind, required: Int): Boolean {
-        if (required !in MIN_PLAUSIBLE..MAX_PLAUSIBLE) return false
+        // 仍记录页面读数，只用于日志排查（真正判定统一用 REQUIRED_PER_TASK）。
+        if (required <= 0) return false
         if (cache[kind] == required) return false
         cache[kind] = required
-        runCatching { YuanbaoSharedStore.putInt(context, PREFS, kind.id, required) }
         return true
     }
 
-    /** 进程启动时把上次记下的值读回来。 */
+    /** 进程启动时把上次记下的页面读数读回来（仅供日志对照）。 */
     fun load(context: Context) {
         DailyTaskKind.entries.forEach { kind ->
             val saved = runCatching {
                 YuanbaoSharedStore.getInt(context, PREFS, kind.id, 0)
             }.getOrDefault(0)
-            if (saved in MIN_PLAUSIBLE..MAX_PLAUSIBLE) cache[kind] = saved
+            if (saved > 0) cache[kind] = saved
         }
     }
 }
