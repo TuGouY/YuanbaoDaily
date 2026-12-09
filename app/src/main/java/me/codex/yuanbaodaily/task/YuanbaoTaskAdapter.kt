@@ -81,6 +81,17 @@ internal class YuanbaoTaskAdapter(
     /** 上一次"滚动补齐"的时间，用来限流（见 readVisibleProgress）。 */
     private var lastScrollScanAt = 0L
 
+    /**
+     * 同一项在**本轮**里连续多少次"找不到可点的入口"。
+     *
+     * 用途：某个板块已经领完（徽标是图片、无障碍看不到），模块会一次次下滑找卡片，
+     * 用户看到的就是"反复上下滑"。连续两次找不到就本轮跳过，别再滑了。
+     */
+    private val noTargetStreak = mutableMapOf<DailyTaskKind, Int>()
+
+    /** 上一次为"已领取"跑的 OCR 时间（冷却，避免拖慢主循环）。 */
+    private var lastOcrAskAt = 0L
+
     @Volatile
     private var resumedActivity: Activity? = null
     /** 默认 false = 允许重复使用同一模板（最省事）；只有复核没涨进度才切 true。 */
@@ -246,11 +257,23 @@ internal class YuanbaoTaskAdapter(
         dismissRewardDialog("perform:${task.id}", allowOcr = true)
         val before = readProgress(task)
         Log.d("${task.title}: host progress before=${before ?: "unknown"}")
-        if (!clickDailyTask(task)) {
+        val clicked = clickDailyTask(task)
+        if (clicked) {
+            noTargetStreak[task] = 0
+        } else {
+            noTargetStreak[task] = (noTargetStreak[task] ?: 0) + 1
+        }
+        if (!clicked) {
             // **找不到按钮 ≠ 这一项没做完。**
             // 真机 2026-11-27：福利中心里「问元宝」对应的板块已经 2/2 显示"已领取"，
             // 页面上根本没有「去提问」按钮，于是这里连续 8 次 no target，白耗 8 秒。
             // 所以点不到时先回头复核这一项的真实进度：已达标就当作完成，别空转。
+            if ((noTargetStreak[task] ?: 0) >= 2) {
+                Log.w(
+                    "${task.title}: 连续 ${noTargetStreak[task]} 次找不到可点入口 → 本轮跳过，不再滑动",
+                )
+                return TaskActionResult(false, null, TaskFailReason.TECHNICAL)
+            }
             val recheck = readProgress(task)
             if (recheck != null && recheck >= TaskRequirements.of(task)) {
                 Log.w(
@@ -919,6 +942,16 @@ internal class YuanbaoTaskAdapter(
                 "不做位置兜底（避免误触去邀请）",
         )
         return false
+    }
+
+    /** 整屏 OCR 文本（带冷却；通道不可用或系统拒绝截图时返回 null）。 */
+    private fun ocrScreenTextOrNull(): String? {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastOcrAskAt < OCR_ASK_COOLDOWN_MS) return null
+        lastOcrAskAt = now
+        val result = runCatching { AutomationBridge.ocrRead(context) }.getOrNull() ?: return null
+        if (!result.ok) return null
+        return result.items.joinToString("\n") { it.text }
     }
 
     /**
@@ -5010,6 +5043,12 @@ internal class YuanbaoTaskAdapter(
                 val window = text.substring(idx, minOf(idx + 240, text.length))
                 val required = TaskRequirements.of(task)
                 if (window.contains("已领取") || window.contains("今日已完成")) return required
+                // 徽标是图片时无障碍读不到 → 截一张屏 OCR 兜底（带冷却，失败不影响主流程）。
+                val ocr = ocrScreenTextOrNull()
+                if (ocr != null && (ocr.contains("已领取") || ocr.contains("今日已完成"))) {
+                    Log.d("${task.title}: 无障碍读不到徽标，OCR 判定为已领取 → 按满额处理")
+                    return required
+                }
                 PROGRESS_REGEX.findAll(window).forEach { match ->
                     val cur = match.groupValues[1].toIntOrNull() ?: return@forEach
                     val req = match.groupValues[2].toIntOrNull() ?: return@forEach
@@ -5349,6 +5388,9 @@ internal class YuanbaoTaskAdapter(
     }
 
     private companion object {
+        /** 问元宝"已领取"OCR 兜底的冷却时间。 */
+        const val OCR_ASK_COOLDOWN_MS = 6_000L
+
         /** 两次"滚动补齐"之间的最小间隔，避免被动读取把页面刷成上下滑动。 */
         const val SCROLL_SCAN_INTERVAL_MS = 3_000L
 
