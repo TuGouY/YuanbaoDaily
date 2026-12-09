@@ -78,6 +78,9 @@ internal class YuanbaoTaskAdapter(
     private val openOfficialWelfareEntry: () -> Boolean = { false },
     private val openCachedWelfareEntry: () -> Boolean = { false },
 ) {
+    /** 上一次"滚动补齐"的时间，用来限流（见 readVisibleProgress）。 */
+    private var lastScrollScanAt = 0L
+
     @Volatile
     private var resumedActivity: Activity? = null
     /** 默认 false = 允许重复使用同一模板（最省事）；只有复核没涨进度才切 true。 */
@@ -126,7 +129,7 @@ internal class YuanbaoTaskAdapter(
     }
 
     /** Reads the five server-rendered counters currently visible in 福利中心. */
-    fun readVisibleProgress(): Map<DailyTaskKind, Int> {
+    fun readVisibleProgress(allowScroll: Boolean = true): Map<DailyTaskKind, Int> {
         // 领奖弹窗也是"模态遮罩"：它盖住的那半边页面读不到，
         // 先点掉再读，否则读到的是残缺快照。
         dismissRewardDialog("progress")
@@ -151,9 +154,16 @@ internal class YuanbaoTaskAdapter(
         // 所以缺项就往下滚，把每一屏的文本并起来再解析，最后把页面滚回顶部
         // （后续点 CTA 需要从任务区顶部开始找）。
         // 接口已经读到全五项就不用再滚动捞文字了（滚动是最慢的一步）。
-        if (fromText.size < DailyTaskKind.entries.size &&
+        val scrollScanAllowed = allowScroll &&
+            android.os.SystemClock.uptimeMillis() - lastScrollScanAt > SCROLL_SCAN_INTERVAL_MS
+        if (scrollScanAllowed &&
+            fromText.size < DailyTaskKind.entries.size &&
             fromApi.size < DailyTaskKind.entries.size
         ) {
+            // **滚动补齐要限流**：这一步会把整页往下扫再滚回顶部（长页面 6 屏），
+            // 被动读取（每 10 秒轮询、页面恢复）如果也走这里，用户看到的就是
+            // "进了福利中心只会反复上下滑，不去做任务"。
+            lastScrollScanAt = android.os.SystemClock.uptimeMillis()
             val merged = fillProgressByScrolling(first)
             if (merged.length > first.length) {
                 fromText = parseProgressText(merged)
@@ -4994,9 +5004,12 @@ internal class YuanbaoTaskAdapter(
         if (task == DailyTaskKind.ASK) {
             val idx = text.indexOf("趣问元宝", ignoreCase = true)
             if (idx >= 0) {
-                val window = text.substring(idx, minOf(idx + 80, text.length))
+                // 窗口从 80 放宽到 240：2.95+ 的「趣问元宝得积分」标题和右侧
+                // 「已领取」徽标之间夹着副标题与状态文字，80 字常常够不着，
+                // 结果已领完的板块仍被判成"没做"，模块反复下滑找卡片。
+                val window = text.substring(idx, minOf(idx + 240, text.length))
                 val required = TaskRequirements.of(task)
-                if (window.contains("已领取")) return required
+                if (window.contains("已领取") || window.contains("今日已完成")) return required
                 PROGRESS_REGEX.findAll(window).forEach { match ->
                     val cur = match.groupValues[1].toIntOrNull() ?: return@forEach
                     val req = match.groupValues[2].toIntOrNull() ?: return@forEach
@@ -5336,6 +5349,9 @@ internal class YuanbaoTaskAdapter(
     }
 
     private companion object {
+        /** 两次"滚动补齐"之间的最小间隔，避免被动读取把页面刷成上下滑动。 */
+        const val SCROLL_SCAN_INTERVAL_MS = 3_000L
+
         /** 宿主包名；用于判断前台是不是被别的 App 抢走。 */
         const val HOST_PACKAGE = "com.tencent.hunyuan.app.chat"
 
@@ -5409,7 +5425,7 @@ internal class YuanbaoTaskAdapter(
          */
         const val MAX_PROGRESS_SWIPES = 3
         /** 找 CTA 时最多下滑几屏（与进度补齐同量级；做同款在最底部，需要多滚两屏）。 */
-        const val MAX_CTA_SWIPES = 6
+        const val MAX_CTA_SWIPES = 2
         const val PROGRESS_SWIPE_PAUSE_MS = 900L
         const val PROGRESS_RESTORE_PAUSE_MS = 450L
         /** 点掉领积分弹窗后等它淡出，再读页面/找 CTA。 */

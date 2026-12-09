@@ -51,7 +51,7 @@ internal class DailyTaskRunner(
 
         /** 每做完一项后等待多久，再回“我们→福利中心”复核（用户要求约 10 秒）。 */
         const val VERIFY_DELAY_MS = 3_500L
-        const val ASK_MAX_ATTEMPTS = 4
+        const val ASK_MAX_ATTEMPTS = 2
     }
 
     private val store = TaskStore(context)
@@ -112,7 +112,7 @@ internal class DailyTaskRunner(
             if (!isEnabled()) return@schedule
             val visible = runCatching { adapter.isWelfareCenterVisible() }.getOrDefault(false)
             if (!visible) return@schedule
-            syncVisibleProgress("activity_resumed")
+            syncVisibleProgress("activity_resumed", allowScroll = false)
             // 用户自己打开福利中心：读进度可以，执行不行。
             if (!autoRunAllowed()) {
                 Log.d("welfare: 非模块启动 → 只读进度，不执行")
@@ -237,7 +237,7 @@ internal class DailyTaskRunner(
         // 也不消耗今天的重试次数（免得真正的自动轮次还没开始就被扣光）。
         if (!armed) {
             Log.d("scheduler: 非模块启动（无 arming）→ 本轮只读进度，不执行")
-            runCatching { syncVisibleProgress("passive_read") }
+            runCatching { syncVisibleProgress("passive_read", allowScroll = false) }
             return
         }
         // 免 root 版：调度器跑在自己的进程里，元宝在不在前台是**不确定**的。
@@ -492,8 +492,8 @@ internal class DailyTaskRunner(
         )
     }
 
-    private fun syncVisibleProgress(source: String): Int {
-        val visible = runCatching { adapter.readVisibleProgress() }
+    private fun syncVisibleProgress(source: String, allowScroll: Boolean = true): Int {
+        val visible = runCatching { adapter.readVisibleProgress(allowScroll) }
             .onFailure { Log.e("progress sync failed source=$source", it) }
             .getOrDefault(emptyMap())
         if (visible.isEmpty()) return 0
