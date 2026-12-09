@@ -2344,9 +2344,23 @@ class AutomationAccessibilityService : AccessibilityService() {
     private fun blockingOverlayAt(x: Int, y: Int): String? {
         val (w, h) = displaySize()
         if (w <= 0 || h <= 0) return null
+        // **只看目标窗口自己的节点。**
+        //
+        // 免 root 版实测：无障碍树里同时挂着元宝和模块自身的窗口，
+        // 同一个落点能收集到"福利中心"和另一条文字、两个可点容器 →
+        // 每次合法点击都被判成"被浮层盖住"而拒绝，上层于是反复滑动重试
+        // （用户看到的就是"进了福利中心只会上下滑，不做任务"）。
+        // 真正的弹层遮挡发生在同一个应用窗口内部，按包名过滤即可。
+        val targetPackage = runCatching {
+            windows.firstOrNull { it.isActive }?.root?.packageName?.toString()
+        }.getOrNull() ?: HOST_PACKAGE
         val labels = mutableListOf<Occlusion.Label>()
         val containers = mutableListOf<Occlusion.Container>()
-        for (root in allRoots()) collectOcclusionNodes(root, x, y, labels, containers, 0)
+        for (root in allRoots()) {
+            val pkg = runCatching { root.packageName?.toString() }.getOrNull()
+            if (pkg != null && pkg != targetPackage) continue
+            collectOcclusionNodes(root, x, y, labels, containers, 0)
+        }
         if (labels.isEmpty() || containers.isEmpty()) return null
         return Occlusion.coveringOverlay(labels, containers, x, y, w.toLong() * h)
     }
