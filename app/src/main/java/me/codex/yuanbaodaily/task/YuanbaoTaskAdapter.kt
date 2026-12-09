@@ -5019,6 +5019,17 @@ internal class YuanbaoTaskAdapter(
                     rowStart,
                     minOf(rowStart + TEMPLATE_ROW_WINDOW, text.length),
                 )
+                if (window.contains("已完成")) {
+                    val satisfied = PROGRESS_REGEX.findAll(window).any { match ->
+                        val cur = match.groupValues[1].toIntOrNull() ?: return@any false
+                        val req = match.groupValues[2].toIntOrNull() ?: return@any false
+                        req in 1..20 && cur == req
+                    }
+                    if (satisfied) {
+                        Log.d("${task.title}: 行内显示已完成且计数自洽 → 按满额处理")
+                        return TaskRequirements.of(task)
+                    }
+                }
                 PROGRESS_REGEX.findAll(window).forEach { match ->
                     val current = match.groupValues[1].toIntOrNull() ?: return@forEach
                     val required = match.groupValues[2].toIntOrNull() ?: return@forEach
@@ -5030,6 +5041,22 @@ internal class YuanbaoTaskAdapter(
             }
             // 没有可用的行内数字：返回 null（读不到 ≠ 做完），交给上层按次数兜底。
             return null
+        }
+        // **"已完成"旁路**：这一行明确写着已完成，且数字自洽（x == y）→ 直接判满。
+        //
+        // 为什么需要：本版把每项固定成 3 次，2 次就够的账号第 3 轮是空跑。
+        // 但只有"同一行里同时出现 已完成 和 x==y"才认 —— 单独一个"已完成"不算，
+        // 数字不相等的也不算（页面常见 0/2 与 已完成 并存，那是没做）。
+        if (section.contains("已完成")) {
+            val satisfied = PROGRESS_REGEX.findAll(section).any { match ->
+                val cur = match.groupValues[1].toIntOrNull() ?: return@any false
+                val req = match.groupValues[2].toIntOrNull() ?: return@any false
+                req in 1..20 && cur == req
+            }
+            if (satisfied) {
+                Log.d("${task.title}: 行内显示已完成且计数自洽 → 按满额处理")
+                return TaskRequirements.of(task)
+            }
         }
         return PROGRESS_REGEX.findAll(section).mapNotNull { match ->
             val current = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
