@@ -5467,7 +5467,7 @@ internal class YuanbaoTaskAdapter(
          */
         const val MAX_PROGRESS_SWIPES = 3
         /** 找 CTA 时最多下滑几屏（与进度补齐同量级；做同款在最底部，需要多滚两屏）。 */
-        const val MAX_CTA_SWIPES = 2
+        const val MAX_CTA_SWIPES = 4
         const val PROGRESS_SWIPE_PAUSE_MS = 900L
         const val PROGRESS_RESTORE_PAUSE_MS = 450L
         /** 点掉领积分弹窗后等它淡出，再读页面/找 CTA。 */

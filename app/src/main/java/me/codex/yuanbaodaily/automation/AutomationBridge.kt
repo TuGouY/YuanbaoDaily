@@ -830,8 +830,8 @@ internal object AutomationBridge {
         // 滑动带整体下移：72% ⇄ 38%，顶部 38% 完全不碰。
         // 横幅通知（含大字体下的高横幅）都贴在顶部，这样连"手指扫过"都不会经过它。
         // 代价是单次滑动距离从 48% 屏高降到 34%，到底需要多滑 1 次左右。
-        val fromY = if (forward) (height * 0.72f).toInt() else (height * 0.38f).toInt()
-        val toY = if (forward) (height * 0.38f).toInt() else (height * 0.72f).toInt()
+        val fromY = if (forward) (height * 0.74f).toInt() else (height * 0.34f).toInt()
+        val toY = if (forward) (height * 0.34f).toInt() else (height * 0.74f).toInt()
         return rootAction(
             context = context,
             action = "swipe",

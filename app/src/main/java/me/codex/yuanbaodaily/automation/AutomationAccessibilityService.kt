@@ -741,6 +741,19 @@ class AutomationAccessibilityService : AccessibilityService() {
         return false
     }
 
+    /** 当前页面的结构签名（用于判断"点了之后页面有没有变"）。 */
+    private fun screenSignature(): String? = runCatching {
+        readTextResult().getString(KEY_SIGNATURE)
+    }.getOrNull()
+
+    /** 点击后等一小会儿再比对；读不到签名就当作"已生效"，不阻断正常流程。 */
+    private fun clickChangedSince(before: String?): Boolean {
+        if (before.isNullOrBlank()) return true
+        SystemClock.sleep(NODE_CLICK_VERIFY_MS)
+        val after = screenSignature() ?: return true
+        return after != before
+    }
+
     private fun clickTextNode(
         node: AccessibilityNodeInfo,
         aliases: List<String>,
@@ -751,10 +764,18 @@ class AutomationAccessibilityService : AccessibilityService() {
             if (exact) text.equals(alias, ignoreCase = true)
             else text.contains(alias, ignoreCase = true)
         }
-        if (
-            node.isVisibleToUser && node.isEnabled && matched &&
-            (clickNodeOrParent(node) || tapNodeCenter(node))
-        ) return true
+        if (node.isVisibleToUser && node.isEnabled && matched) {
+            // **节点点击"成功"不代表页面动了**：WebView/Compose 的虚拟节点很常见
+            // ACTION_CLICK 返回 true 但什么都没发生。1.6.5 加了节点派发优先之后，
+            // 免 root 版就出现"点了没反应 → 上层以为失败 → 反复滑动找入口"。
+            // 这里点击后比对页面签名，没变化就退回坐标点击（1.6.4 的老路径）。
+            val before = screenSignature()
+            if (clickNodeOrParent(node)) {
+                if (clickChangedSince(before)) return true
+                AndroidLog.w(TAG, "节点点击无变化 → 退回坐标点击")
+            }
+            if (tapNodeCenter(node)) return true
+        }
         for (index in 0 until node.childCount) {
             val child = runCatching { node.getChild(index) }.getOrNull() ?: continue
             try {
@@ -1750,9 +1771,13 @@ class AutomationAccessibilityService : AccessibilityService() {
         // **先走节点点击，再退回坐标。**
         // 节点点击是直接派给该 View 的，不经过屏幕命中测试 ——
         // 横幅通知盖在上面也抢不走。真机上最容易被横幅吃掉的就是顶部抽屉入口。
+        val beforeSignature = screenSignature()
         if (clickNodeByLabel(roots, label)) {
-            AndroidLog.d(TAG, "tapNodeByLabel 节点点击成功 label=$label")
-            return true
+            if (clickChangedSince(beforeSignature)) {
+                AndroidLog.d(TAG, "tapNodeByLabel 节点点击成功 label=$label")
+                return true
+            }
+            AndroidLog.w(TAG, "tapNodeByLabel 节点点击无变化 → 退回坐标点击 label=$label")
         }
         val (rect, clickable) = ranked.first()
         AndroidLog.d(
@@ -2026,6 +2051,8 @@ class AutomationAccessibilityService : AccessibilityService() {
     private val NOTIFICATION_QUIET_MS = 4_500L
     /** 三连音量减的判定窗口。 */
     private val VOLUME_STOP_WINDOW_MS = 1_500L
+    /** 节点点击后等待页面变化的时间。 */
+    private val NODE_CLICK_VERIFY_MS = 400L
     /** 顶部多少比例内算"可能被横幅盖住"。 */
     private val TOP_GUARD_FRACTION = 0.20f
 
