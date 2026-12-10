@@ -749,10 +749,37 @@ internal class YuanbaoTaskAdapter(
      * `rootTapRelative(...)` 的比例坐标兜底，在 2.87.20 上全部落空 ——
      * 那正是用户反馈的"乱点"来源，已全部删除。
      */
+    /**
+     * 从"空白页"里退出来。
+     *
+     * 真机录屏（2026-12-10 20:38）：P 图子页面关闭后，元宝停留在一个几乎全白的页面
+     * （只剩返回箭头），无障碍只读到几个字。模块在这上面等页面加载，
+     * 一等就是十几秒 —— 用户看到的就是"卡住不动"。
+     *
+     * 判据很松：整屏文字少于 12 个字符就算空白。正常页面（哪怕只有一张卡片）
+     * 也远超这个阈值，不会误触。最多退两屏，退完交给上层重新导航。
+     */
+    private fun recoverFromBlankPage(source: String): Boolean {
+        var recovered = false
+        repeat(2) { round ->
+            val text = readScreenText(logSample = false)
+            if (text.trim().length >= BLANK_PAGE_TEXT_THRESHOLD) return recovered
+            Log.w("$source: 页面接近空白（${text.trim().length} 字）→ 返回一屏（第 ${round + 1} 次）")
+            AutomationBridge.back(context)
+            pause(1_300L)
+            recovered = true
+        }
+        return recovered
+    }
+
     private fun ensureWelfareCenter(): Boolean {
         if (welfareCenterVisible()) {
             Log.d("navigation: 福利中心已在前台")
             return true
+        }
+        // 空白页（子页面退出后的加载态）先退出来，别在上面干等。
+        if (recoverFromBlankPage("ensure-welfare")) {
+            if (welfareCenterVisible()) return true
         }
         if (openCachedWelfare() && awaitWelfareCenter(6_000L)) {
             Log.d("navigation: 已通过缓存的官方福利入口打开")
@@ -5419,6 +5446,9 @@ internal class YuanbaoTaskAdapter(
     }
 
     private companion object {
+        /** 整屏文字少于这么多字符就当作"空白页/加载中"。 */
+        const val BLANK_PAGE_TEXT_THRESHOLD = 12
+
         /** 退出确认框里的"确认"文案。 */
         val ABANDON_CONFIRM_LABELS = listOf("确认", "放弃并退出")
 
