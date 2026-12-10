@@ -5071,14 +5071,14 @@ internal class YuanbaoTaskAdapter(
         // 这一块的无障碍文本里只有卡片标题、「做同款」按钮和「已体验」，
         // **没有 2/3 这种进度数字**。版块一挪到页面中部，后面紧跟着「趣问元宝 3/3」，
         // 不截断就会把趣问的 3/3 当成做同款的进度 → 误判已完成 → 整项被跳过。
-        val nextHeaderStart = if (task == DailyTaskKind.TEMPLATE) {
-            SECTION_HEADERS.mapNotNull { header ->
-                text.indexOf(header, startIndex = start + 1, ignoreCase = true)
-                    .takeIf { it > start }
-            }.minOrNull() ?: text.length
-        } else {
-            text.length
-        }
+        // **所有任务都按版块边界截断**（原来是只给"做同款"截）。
+        // 真机（2026-12-10 21:03）：每日任务区最后一行「使用P图能力 已完成 (0/2)」
+        // 后面紧跟「做同款模版得积分 已完成 (2/2)」，P图 的段落一路吃到做同款的 2/2，
+        // 于是被判成"满额已完成" → 整项被跳过、从来不去做。
+        val nextHeaderStart = SECTION_HEADERS.mapNotNull { header ->
+            text.indexOf(header, startIndex = start + 1, ignoreCase = true)
+                .takeIf { it > start }
+        }.minOrNull() ?: text.length
         val section = text.substring(
             start,
             minOf(nextTaskStart, nextHeaderStart).coerceAtMost(text.length),
@@ -5134,17 +5134,6 @@ internal class YuanbaoTaskAdapter(
                     rowStart,
                     minOf(rowStart + TEMPLATE_ROW_WINDOW, text.length),
                 )
-                if (window.contains("已完成")) {
-                    val satisfied = PROGRESS_REGEX.findAll(window).any { match ->
-                        val cur = match.groupValues[1].toIntOrNull() ?: return@any false
-                        val req = match.groupValues[2].toIntOrNull() ?: return@any false
-                        req in 1..20 && cur == req
-                    }
-                    if (satisfied) {
-                        Log.d("${task.title}: 行内显示已完成且计数自洽 → 按满额处理")
-                        return TaskRequirements.of(task)
-                    }
-                }
                 PROGRESS_REGEX.findAll(window).forEach { match ->
                     val current = match.groupValues[1].toIntOrNull() ?: return@forEach
                     val required = match.groupValues[2].toIntOrNull() ?: return@forEach
@@ -5163,17 +5152,10 @@ internal class YuanbaoTaskAdapter(
         // 为什么需要：本版把每项固定成 3 次，2 次就够的账号第 3 轮是空跑。
         // 但只有"同一行里同时出现 已完成 和 x==y"才认 —— 单独一个"已完成"不算，
         // 数字不相等的也不算（页面常见 0/2 与 已完成 并存，那是没做）。
-        if (section.contains("已完成")) {
-            val satisfied = PROGRESS_REGEX.findAll(section).any { match ->
-                val cur = match.groupValues[1].toIntOrNull() ?: return@any false
-                val req = match.groupValues[2].toIntOrNull() ?: return@any false
-                req in 1..20 && cur == req
-            }
-            if (satisfied) {
-                Log.d("${task.title}: 行内显示已完成且计数自洽 → 按满额处理")
-                return TaskRequirements.of(task)
-            }
-        }
+        // 曾经这里有"段落里出现 已完成 且有任意 x==y 就判满"的旁路。
+        // 真机 2026-12-10：P图 那一段会把下面「做同款 (2/2)」连进来，
+        // 于是 0/2 也被判成满额，整项永远不执行 —— 删掉。
+        // "页面自己满额"由下面的 cur==req 分支负责，不需要再猜。
         return PROGRESS_REGEX.findAll(section).mapNotNull { match ->
             val current = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
             val required = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
