@@ -102,6 +102,51 @@ internal object PrivilegedAccess {
         Settings.Secure.getString(context.contentResolver, key)
     }.getOrNull()
 
+    /**
+     * 以 shell 身份执行一条命令（优先 Shizuku；DIRECT 通道直接 Runtime）。
+     *
+     * 用途：`am force-stop <pkg>` —— 这是"真的停掉"：
+     * `ActivityManager.killBackgroundProcesses` 只清可回收的后台，进程常常还在；
+     * 而 shell 有 `FORCE_STOP_PACKAGES`，一条命令就能彻底结束。
+     */
+    fun runShell(context: Context, command: String): Boolean {
+        return when (status(context).channel) {
+            PrivilegedPolicy.Channel.SHIZUKU -> runShellViaShizuku(command)
+            PrivilegedPolicy.Channel.DIRECT -> runCatching {
+                val process = Runtime.getRuntime().exec(arrayOf("sh", "-c", command))
+                val exit = process.waitFor()
+                exit == 0
+            }.onFailure { Log.e("privileged: 本机执行失败 cmd=$command", it) }
+                .getOrDefault(false)
+            PrivilegedPolicy.Channel.NONE -> {
+                Log.w("privileged: 没有可用通道，跳过命令 $command")
+                false
+            }
+        }
+    }
+
+    private fun runShellViaShizuku(command: String): Boolean {
+        val method = newProcessMethod
+        if (method == null) {
+            Log.e("privileged: 没有 Shizuku 进程通道，无法执行 $command")
+            return false
+        }
+        return runCatching {
+            val process = method.invoke(null, arrayOf("sh", "-c", command), null, null) as? Process
+                ?: return false
+            val stdout = process.inputStream.bufferedReader().use { it.readText() }
+            val stderr = process.errorStream.bufferedReader().use { it.readText() }
+            val exit = process.waitFor()
+            if (exit == 0) {
+                Log.d("privileged: 命令成功 $command")
+                true
+            } else {
+                Log.e("privileged: 命令失败 $command exit=$exit stdout=${stdout.take(120)} stderr=${stderr.take(120)}")
+                false
+            }
+        }.onFailure { Log.e("privileged: 命令异常 $command", it) }.getOrDefault(false)
+    }
+
     private fun putSecureDirect(context: Context, key: String, value: String): Boolean = runCatching {
         Settings.Secure.putString(context.contentResolver, key, value)
     }.onFailure {

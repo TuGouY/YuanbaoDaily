@@ -541,6 +541,8 @@ class AutomationAccessibilityService : AccessibilityService() {
                 }
                 ACTION_SCROLL_BACKWARD -> withRoots { roots -> result(scroll(roots, forward = false)) }
                 ACTION_BACK -> result(performGlobalAction(GLOBAL_ACTION_BACK))
+                // 任务全部完成后回桌面，让元宝退到后台（随后才能被清掉）。
+                ACTION_HOME -> result(performGlobalAction(GLOBAL_ACTION_HOME))
                 else -> result(false)
             }
         } ?: result(false)
@@ -3218,7 +3220,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         const val KEY_ACTIVITY = "activity"
 
         /** 急停期间仍然允许的只读动作。 */
-        val EMERGENCY_READONLY_ACTIONS = setOf("read_text", "dump", "screen_size", "status", "ocr_text", "node_bounds")
+        val EMERGENCY_READONLY_ACTIONS = setOf("read_text", "dump", "screen_size", "status", "ocr_text", "node_bounds", "home")
 
         const val ACTION_READ_TEXT = "read_text"
         const val ACTION_DUMP = "dump"
@@ -3245,6 +3247,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         private const val MAX_GUARD_ANCESTOR_HOPS = 6
         const val KEY_SCREEN_WIDTH = "screen_width"
         const val KEY_SCREEN_HEIGHT = "screen_height"
+        const val ACTION_HOME = "home"
         const val ACTION_STATUS = "status"
         const val ACTION_CLICK_TEXT = "click_text"
         const val ACTION_CLICK_TEXT_NEXT = "click_text_next"

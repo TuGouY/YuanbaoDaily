@@ -16,6 +16,8 @@
     <queries>
         <package android:name="com.tencent.hunyuan.app.chat" />
     </queries>
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

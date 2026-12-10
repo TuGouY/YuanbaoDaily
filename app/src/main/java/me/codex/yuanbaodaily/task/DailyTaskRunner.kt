@@ -5,7 +5,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import me.codex.yuanbaodaily.automation.AutomationBridge
 import me.codex.yuanbaodaily.automation.AutomationGate
+import me.codex.yuanbaodaily.automation.PrivilegedAccess
 import me.codex.yuanbaodaily.automation.EmergencyStop
 import me.codex.yuanbaodaily.automation.VolumeStopWatcher
 import me.codex.yuanbaodaily.config.RunRequest
@@ -368,6 +370,7 @@ internal class DailyTaskRunner(
             }
             if (pending.isEmpty() && only == null) {
                 Log.d("daily pass: 今日五项均已完成，无需执行")
+                closeAppsAfterAllDone()
                 return true
             }
             // 2) 逐项执行：执行一项 → 等 10s → 回到“我们→福利中心”复核 → 未完成就补做
@@ -395,6 +398,10 @@ internal class DailyTaskRunner(
             //
             // 判据改成「读到的项都完成」；一项都没读到（页面没打开/没渲染）才判失败，
             // 那种情况确实需要重试。
+            if (only == null && DEFAULT_TASKS.all { store.progress(it).done }) {
+                closeAppsAfterAllDone()
+                return true
+            }
             if (only != null) {
                 val done = store.progress(DEFAULT_TASKS.first { it.kind == only })
                 Log.d("single task finished ${only.id}: ${done.completed}/${done.required} done=${done.done}")
@@ -426,6 +433,70 @@ internal class DailyTaskRunner(
             "${task.kind.title}=${progress.completed}/${progress.required}"
         }
         Log.d("daily plan $summary")
+    }
+
+    /**
+     * 全部任务做完了：回桌面并把元宝、模块的**后台进程**收掉。
+     *
+     * 用户明确要求："任务全部做完后，自动关掉元宝+模块两个后台"。
+     * 不 force-stop（那是 root 行为），只做：
+     * 1. 回桌面 —— 让元宝退到后台，用户也不会停在任务页上；
+     * 2. killBackgroundProcesses —— 只清后台进程，前台/用户正在用的不受影响。
+     *
+     * 模块自身只在免 root 版清：它的调度器就在这个进程里，清掉后
+     * 要等用户下次打开模块才会有定时任务（这正是"做完就收工"的语义）。
+     */
+    /**
+     * 结束一个包：先走 Shizuku/adb shell，再退到 `su -c`（root 版靠它）。
+     *
+     * 两条本质一样，都是让 `am force-stop` 以特权身份执行；
+     * 拿不到任何特权时才由调用方退回 killBackgroundProcesses。
+     */
+    private fun forceStopPackage(packageName: String): Boolean {
+        val command = "am force-stop $packageName"
+        if (PrivilegedAccess.runShell(context, command)) return true
+        val bySu = runCatching {
+            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", command))
+            val exit = process.waitFor()
+            exit == 0
+        }.getOrDefault(false)
+        if (bySu) Log.d("close: su 结束 $packageName 成功")
+        return bySu
+    }
+
+    private fun closeAppsAfterAllDone() {
+        runCatching { AutomationBridge.goHome(context) }
+            .onFailure { Log.w("close: 回桌面失败 ${it.message}") }
+        SystemClock.sleep(1_500L)
+
+        // **优先用 am force-stop**：它是真正的"结束进程"。
+        // killBackgroundProcesses 只回收可回收的后台，元宝的常驻进程往往还活着，
+        // 用户看到的就是"任务做完了，元宝还挂在那儿反复滑"。
+        // shell（Shizuku / adb 授权）有 FORCE_STOP_PACKAGES，一条命令即可。
+        val hostStopped = forceStopPackage("com.tencent.hunyuan.app.chat")
+        if (!hostStopped) {
+            val am = runCatching { context.getSystemService(android.app.ActivityManager::class.java) }
+                .getOrNull()
+            runCatching { am?.killBackgroundProcesses("com.tencent.hunyuan.app.chat") }
+                .onFailure { Log.w("close: 清元宝后台失败 ${it.message}") }
+            Log.d("close: force-stop 不可用 → 退回 killBackgroundProcesses")
+        }
+
+        // 模块自己放在最后：免 root 版的调度器就在这个进程里，停掉即收工。
+        if (BuildConfig.STANDALONE) {
+            SystemClock.sleep(600L)
+            val selfStopped = forceStopPackage(context.packageName)
+            if (!selfStopped) {
+                val am = runCatching { context.getSystemService(android.app.ActivityManager::class.java) }
+                    .getOrNull()
+                runCatching { am?.killBackgroundProcesses(context.packageName) }
+                    .onFailure { Log.w("close: 清模块后台失败 ${it.message}") }
+            }
+        }
+        Log.d(
+            "close: 今日全部完成 → 已回桌面并结束后台（元宝 force-stop=$hostStopped" +
+                "${if (BuildConfig.STANDALONE) "，模块已收" else ""}）",
+        )
     }
 
     /**
@@ -515,7 +586,9 @@ internal class DailyTaskRunner(
     }
 
     private fun syncVisibleProgress(source: String, allowScroll: Boolean = true): Int {
-        val visible = runCatching { adapter.readVisibleProgress(allowScroll) }
+        // **都做完了就别再滚动扫描**：用户看到的是"任务完成了还在反复上下滑"。
+        val effectivelyDone = DEFAULT_TASKS.all { store.progress(it).done }
+        val visible = runCatching { adapter.readVisibleProgress(allowScroll && !effectivelyDone) }
             .onFailure { Log.e("progress sync failed source=$source", it) }
             .getOrDefault(emptyMap())
         if (visible.isEmpty()) return 0

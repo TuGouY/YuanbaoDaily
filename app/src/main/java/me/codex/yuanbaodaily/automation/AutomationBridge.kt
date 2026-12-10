@@ -170,6 +170,11 @@ internal object AutomationBridge {
      *
      * 返回 null 表示通道本身不可达（无障碍服务没起来）；`ok=false` 表示系统拒绝了截图。
      */
+    /** 回桌面（任务收尾用，让元宝退到后台）。 */
+    fun goHome(context: Context): Boolean =
+        action(context, AutomationAccessibilityService.ACTION_HOME)
+            ?.getBoolean(KEY_OK, false) == true
+
     fun ocrRead(context: Context): OcrReadResult? {
         val output = action(context, AutomationAccessibilityService.ACTION_OCR_TEXT) ?: return null
         val ok = output.getBoolean(KEY_OK, false)
