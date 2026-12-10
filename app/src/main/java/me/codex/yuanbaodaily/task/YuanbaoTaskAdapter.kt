@@ -5112,6 +5112,11 @@ internal class YuanbaoTaskAdapter(
                     val req = match.groupValues[2].toIntOrNull() ?: return@forEach
                     if (req in 1..20 && cur in 0..req) {
                         TaskRequirements.observe(context, task, req)
+                        // **页面自己说满了就是满了。**
+                        // 真机（2026-12-10）：趣问板块显示「已领取 (2/2)」，徽标是图片
+                        // 无障碍读不到，OCR 也可能失手，于是 cur=2 < 3 → 被判成没做，
+                        // 每轮重复跑 3~4 次。宁可相信页面自己的分母。
+                        if (cur == req) return required
                         return cur
                     }
                 }
@@ -5145,6 +5150,7 @@ internal class YuanbaoTaskAdapter(
                     val required = match.groupValues[2].toIntOrNull() ?: return@forEach
                     if (required in 1..20 && current in 0..required) {
                         TaskRequirements.observe(context, task, required)
+                        if (current == required) return TaskRequirements.of(task)
                         return current
                     }
                 }
@@ -5171,6 +5177,11 @@ internal class YuanbaoTaskAdapter(
         return PROGRESS_REGEX.findAll(section).mapNotNull { match ->
             val current = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
             val required = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
+            // 页面自己满额（x==y）→ 按我们的额度返回，避免 2/2 被判成"还差一次"。
+            if (required in 1..20 && current == required) {
+                TaskRequirements.observe(context, task, required)
+                return@mapNotNull TaskRequirements.of(task)
+            }
             current.takeIf {
                 (required in 1..20 && current in 0..required).also { ok ->
                     if (ok) TaskRequirements.observe(context, task, required)
