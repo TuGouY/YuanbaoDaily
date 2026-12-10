@@ -30,6 +30,9 @@ internal class DailyTaskRunner(
     private val context: Context,
     private val adapter: YuanbaoTaskAdapter,
 ) {
+    /** 本轮只跑这一项（模块界面"单独执行"）；空表示按日常流程跑全部。 */
+    private var pendingOnlyTask: DailyTaskKind? = null
+
     /** 本轮中止原因；非空则不再执行后续任务。 */
     private var passAbortReason: TaskFailReason? = null
 
@@ -178,6 +181,12 @@ internal class DailyTaskRunner(
                 STATE_LAST_REQUEST_ID,
                 (requestId xor (requestId ushr 32)).toInt(),
             )
+        }
+        // "单独执行"要跟着这次请求走，不能留到下一轮。
+        pendingOnlyTask = intent.getStringExtra(RunRequest.EXTRA_ONLY_TASK)
+            ?.let { id -> DailyTaskKind.entries.firstOrNull { it.id == id } }
+        if (pendingOnlyTask != null) {
+            Log.d("run request: 只执行 ${pendingOnlyTask?.id}")
         }
         welfareSuppressedUntil = SystemClock.uptimeMillis() + WELFARE_COOLDOWN_MS
         // 用户主动点"去执行" = 解除急停的唯一入口（哪怕上一轮还没退干净）。
@@ -351,8 +360,13 @@ internal class DailyTaskRunner(
             // 1) 先看今天的完成度：我们 → 福利中心
             openWelfareAndSync("pass_start")
             logPlan()
-            val pending = DEFAULT_TASKS.filter { !store.progress(it).done }
-            if (pending.isEmpty()) {
+            val only = pendingOnlyTask
+            val pending = if (only != null) {
+                DEFAULT_TASKS.filter { it.kind == only }
+            } else {
+                DEFAULT_TASKS.filter { !store.progress(it).done }
+            }
+            if (pending.isEmpty() && only == null) {
                 Log.d("daily pass: 今日五项均已完成，无需执行")
                 return true
             }
@@ -369,7 +383,9 @@ internal class DailyTaskRunner(
                 }
             }
             // 3) 收尾复核
-            openWelfareAndSync("pass_finished")
+            //    单独执行时**不再回头复核整页**，也不做后续任务：
+            //    用户点某项就是"只做这一件"，做完立刻结束。
+            if (only == null) openWelfareAndSync("pass_finished")
             // **「没读到」不等于「没做完」。**
             //
             // 任务卡片滚出可视区时，WebView 不会把它的虚拟节点放进无障碍树，
@@ -379,6 +395,11 @@ internal class DailyTaskRunner(
             //
             // 判据改成「读到的项都完成」；一项都没读到（页面没打开/没渲染）才判失败，
             // 那种情况确实需要重试。
+            if (only != null) {
+                val done = store.progress(DEFAULT_TASKS.first { it.kind == only })
+                Log.d("single task finished ${only.id}: ${done.completed}/${done.required} done=${done.done}")
+                return done.done
+            }
             val observed = adapter.observedKinds()
             val judged = DEFAULT_TASKS.filter { it.kind in observed }
             val missing = DEFAULT_TASKS.map { it.kind }.filter { it !in observed }.map { it.id }
@@ -390,6 +411,7 @@ internal class DailyTaskRunner(
             )
             return successful
         } finally {
+            pendingOnlyTask = null
             val removed = runCatching { adapter.cleanupExpiredMedia() }
                 .onFailure { Log.e("generated media cleanup failed", it) }
                 .getOrDefault(0)

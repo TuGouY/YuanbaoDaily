@@ -479,8 +479,44 @@ class MainActivity : Activity() {
             setPadding(dp(9), dp(6), dp(9), dp(6))
             background = rounded(if (progress.done) Color.rgb(230, 248, 239) else Color.rgb(241, 239, 255), 9)
         }
+        val single = TextView(this).apply {
+            text = "单独执行"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(101, 88, 245))
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            background = rounded(Color.rgb(241, 239, 255), 9)
+            setOnClickListener { requestSingleTask(task) }
+        }
         card.addView(status)
+        card.addView(single, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
         return card
+    }
+
+    /**
+     * 只执行这一项：把任务 id 一起发出去，宿主跑完就停。
+     *
+     * 和"立即执行一次"的区别是明确的：后者按当日缺项跑全部，
+     * 这个只做用户点的这一项，做完不再做任何操作。
+     */
+    private fun requestSingleTask(task: DailyTask) {
+        if (store.progress(task).done) {
+            Toast.makeText(this, "「${task.kind.title}」今日已完成", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val requestId = System.currentTimeMillis()
+        Toast.makeText(this, "只执行：${task.kind.title}", Toast.LENGTH_SHORT).show()
+        AutomationHostLink.publishBurst(this, "single ${task.kind.id}")
+        sendBroadcast(
+            Intent(RunRequest.ACTION_RUN_NOW)
+                .setPackage(TARGET_PACKAGE)
+                .putExtra(RunRequest.EXTRA_REQUEST_ID, requestId)
+                .putExtra(RunRequest.EXTRA_ENABLED, true)
+                .putExtra(RunRequest.EXTRA_RUN_AT_MINUTES, 180)
+                .putExtra(RunRequest.EXTRA_SOURCE, "ui_single_${task.kind.id}")
+                .putExtra(RunRequest.EXTRA_ONLY_TASK, task.kind.id),
+        )
+        refresh()
     }
 
     private fun config() = getSharedPreferences("yuanbao_daily_config", MODE_PRIVATE)

@@ -9,6 +9,14 @@ object RunRequest {
     const val EXTRA_SOURCE = "me.codex.yuanbaodaily.extra.SOURCE"
 
     /**
+     * 只执行某一项任务（模块界面上的"单独执行"）。
+     *
+     * 空表示按日常流程跑全部五项；非空表示跑完这一项就停，
+     * 不再接着做后面的任务 —— 用户要的是"就做这一件"。
+     */
+    const val EXTRA_ONLY_TASK = "me.codex.yuanbaodaily.extra.ONLY_TASK"
+
+    /**
      * Diagnostic channel: read the current screen and type a probe string through
      * the accessibility bridge, so the host-side channels can be verified without
      * waiting for a task round.
