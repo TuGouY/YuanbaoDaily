@@ -254,6 +254,7 @@ internal class YuanbaoTaskAdapter(
         // 上一次任务完成时弹的领奖框可能还盖着，先点掉再找 CTA。
         // 这里允许走 OCR：该弹窗整块不在无障碍树里，纯文本判断查不出来。
         TaskRequirements.load(context)
+        dismissAbandonDialog("perform:${task.id}")
         dismissRewardDialog("perform:${task.id}", allowOcr = true)
         val before = readProgress(task)
         Log.d("${task.title}: host progress before=${before ?: "unknown"}")
@@ -268,6 +269,16 @@ internal class YuanbaoTaskAdapter(
             // 真机 2026-11-27：福利中心里「问元宝」对应的板块已经 2/2 显示"已领取"，
             // 页面上根本没有「去提问」按钮，于是这里连续 8 次 no target，白耗 8 秒。
             // 所以点不到时先回头复核这一项的真实进度：已达标就当作完成，别空转。
+            //
+            // 另一种情况：点在子页面（智能P图/写作）里点了关闭，弹出「确认放弃当前对话？」，
+            // 模态框把整页挡住 —— 这时点不到任何东西。清掉框后再试一次。
+            if (dismissAbandonDialog("after-miss:${task.id}")) {
+                Log.d("${task.title}: 清掉退出确认框后重试一次")
+                if (clickDailyTask(task)) {
+                    noTargetStreak[task] = 0
+                    return TaskActionResult(true, readProgress(task))
+                }
+            }
             if ((noTargetStreak[task] ?: 0) >= 2) {
                 Log.w(
                     "${task.title}: 连续 ${noTargetStreak[task]} 次找不到可点入口 → 本轮跳过，不再滑动",
@@ -420,6 +431,26 @@ internal class YuanbaoTaskAdapter(
      *
      * 只点「开心收下」（点了等于收下积分并关闭），不猜右上角的 X。
      */
+    /**
+     * 「确认放弃当前对话？」这类退出确认框。
+     *
+     * 触发场景：在智能P图/写作页点左上角关闭、或返回时弹出来。
+     * 框一出来后面所有步骤都被挡住 —— 权限上它是模态的，
+     * 无障碍里又能读到文字，所以直接按文字点「确认」退出。
+     */
+    private fun dismissAbandonDialog(source: String): Boolean {
+        val text = readScreenText(logSample = false)
+        if (!text.contains("放弃当前对话") && !text.contains("放弃编辑")) return false
+        val clicked = AutomationBridge.clickText(
+            context,
+            ABANDON_CONFIRM_LABELS,
+            allowContains = false,
+        )
+        Log.d("$source: 出现退出确认框 → 点「确认」=$clicked")
+        if (clicked) pause(1_200L)
+        return clicked
+    }
+
     private fun dismissRewardDialog(source: String, allowOcr: Boolean = false): Boolean {
         val text = readScreenText(logSample = false)
         if (SurfaceText.looksLikeRewardDialog(text)) {
@@ -5388,6 +5419,9 @@ internal class YuanbaoTaskAdapter(
     }
 
     private companion object {
+        /** 退出确认框里的"确认"文案。 */
+        val ABANDON_CONFIRM_LABELS = listOf("确认", "放弃并退出")
+
         /** 问元宝"已领取"OCR 兜底的冷却时间。 */
         const val OCR_ASK_COOLDOWN_MS = 6_000L
 
