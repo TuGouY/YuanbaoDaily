@@ -40,7 +40,6 @@ import me.codex.yuanbaodaily.task.DEFAULT_TASKS
 import me.codex.yuanbaodaily.task.TaskRequirements
 import me.codex.yuanbaodaily.task.DailyTask
 import me.codex.yuanbaodaily.task.DailyTaskKind
-import me.codex.yuanbaodaily.task.ScheduleAlarmManager
 import me.codex.yuanbaodaily.task.TaskStore
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -107,7 +106,6 @@ class MainActivity : Activity() {
             runCatching { Shizuku.addRequestPermissionResultListener(shizukuPermissionListener) }
                 .onFailure { Log.w("ui: 注册 Shizuku 回调失败：${it.message}") }
         }
-        ScheduleAlarmManager.reschedule(this)
         refresh()
         // 打开模块界面 = 用户手动把模块"叫醒"了一次，这是最自然的一次修复机会：
         // 顺手确认无障碍服务还绑着（ColorOS 重启后会把本模块从无障碍列表里摘掉）。
@@ -161,15 +159,17 @@ class MainActivity : Activity() {
         })
         titleRow.addView(titleBlock, LinearLayout.LayoutParams(0, -2, 1f))
         enabledSwitch = Switch(this).apply {
-            text = "自动执行"
+            text = "启用自动化"
             textSize = 13f
             setTextColor(Color.rgb(82, 86, 108))
             isChecked = config().getBoolean("enabled", true)
             setOnCheckedChangeListener { _: CompoundButton, checked: Boolean ->
                 config().edit().putBoolean("enabled", checked).apply()
-                if (checked) ScheduleAlarmManager.reschedule(this@MainActivity)
-                else ScheduleAlarmManager.cancel(this@MainActivity)
-                Toast.makeText(this@MainActivity, if (checked) "已开启自动执行" else "已暂停自动执行", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (checked) "已启用（只在你点执行时运行）" else "已暂停",
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
         titleRow.addView(enabledSwitch, LinearLayout.LayoutParams(-2, -2))
@@ -262,7 +262,6 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, "执行请求写入失败，请重试", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                ScheduleAlarmManager.reschedule(this@MainActivity)
                 openYuanbao(requestId)
             }
         }

@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.util.Log as AndroidLog
-import me.codex.yuanbaodaily.task.AlarmBootstrap
 
 /**
  * Bound-service form of the module's command endpoint.
@@ -20,12 +19,10 @@ class AutomationCommandService : Service() {
         super.onCreate()
         AutomationCommandBinder.instance.attach(this)
         // 模块进程起来了就顺手把闹钟武装上（只在本包进程内生效，见 AlarmBootstrap）。
-        AlarmBootstrap.arm(this, "commandService.onCreate")
     }
 
     override fun onBind(intent: Intent?): IBinder {
         AutomationCommandBinder.instance.attach(this)
-        AlarmBootstrap.arm(this, "commandService.onBind")
         AndroidLog.d(AutomationCommandBinder.TAG, "command service bound by ${intent?.action ?: "unknown"}")
         return AutomationCommandBinder.instance
     }

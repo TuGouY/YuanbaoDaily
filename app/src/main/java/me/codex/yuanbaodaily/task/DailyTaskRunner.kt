@@ -60,10 +60,6 @@ internal class DailyTaskRunner(
     }
 
     private val store = TaskStore(context)
-    private val schedulePolicy = DailySchedulePolicy(
-        maxAttemptsPerDay = MAX_SCHEDULE_ATTEMPTS_PER_DAY,
-        retryDelayMs = SCHEDULE_RETRY_DELAY_MS,
-    )
     private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "YuanbaoDaily").apply { isDaemon = true }
     }
@@ -76,7 +72,6 @@ internal class DailyTaskRunner(
     private var passQueued = false
     private var pendingForcedPass = false
     private var pendingSource = "unknown"
-    private var pendingScheduledDay: Int? = null
     private var lastRequestId = 0L
     private var lastWelfareTriggerAt = 0L
     @Volatile
@@ -96,16 +91,10 @@ internal class DailyTaskRunner(
             if (started) return
             started = true
         }
-        // A launch Intent/broadcast can arrive before this method is called;
-        // the explicit request path queues its pass independently.
-        executor.schedule({ poll("startup") }, POLL_INITIAL_DELAY_SECONDS, TimeUnit.SECONDS)
-        executor.scheduleWithFixedDelay(
-            { poll("interval") },
-            POLL_PERIOD_SECONDS,
-            POLL_PERIOD_SECONDS,
-            TimeUnit.SECONDS,
-        )
-        Log.d("scheduler started enabled=${isEnabled()}")
+        // **不做定时轮询**：本工具只响应"用户点执行"的请求（2026-12-10 用户要求）。
+        // 之前这里起了一个固定间隔的轮询线程，到点自动拉起任务；
+        // 实际使用中没人依赖它，反而在后台反复读页面。已整体删除。
+        Log.d("runner started (manual only)")
     }
 
     fun onActivityResumed(activity: Activity) {
@@ -206,70 +195,10 @@ internal class DailyTaskRunner(
         SystemClock.uptimeMillis() < armedUntilUptime ||
             YuanbaoSharedStore.isAutoPassArmed(context)
 
-    private fun poll(source: String) {
-        val enabled = isEnabled()
-        val armed = autoRunAllowed()
-        val runNow = YuanbaoSharedStore.getBoolean(context, CONFIG_PREFS, "run_now", false)
-        val runImmediately = YuanbaoSharedStore.getBoolean(context, CONFIG_PREFS, "run_immediately", false)
-        val runAtMinutes = YuanbaoSharedStore.getInt(context, CONFIG_PREFS, "run_at_minutes", 180)
-        val now = Calendar.getInstance()
-        val minuteOfDay = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
-        val day = now.get(Calendar.YEAR) * 10000 +
-            (now.get(Calendar.MONTH) + 1) * 100 + now.get(Calendar.DAY_OF_MONTH)
-        val nowMillis = System.currentTimeMillis()
-        Log.d("scheduler poll source=$source run_now=$runNow enabled=$enabled")
-
-        if (!enabled) return
-
-        if (runNow) YuanbaoSharedStore.putBoolean(context, CONFIG_PREFS, "run_now", false)
-        if (runImmediately) YuanbaoSharedStore.putBoolean(context, CONFIG_PREFS, "run_immediately", false)
-        if (runNow || runImmediately) {
-            welfareSuppressedUntil = SystemClock.uptimeMillis() + WELFARE_COOLDOWN_MS
-            requestPass(force = true, source = if (runNow) "provider_run_now" else "run_immediately")
-            return
-        }
-        val state = loadScheduleState()
-        val decision = schedulePolicy.decide(
-            enabled = enabled,
-            minuteOfDay = minuteOfDay,
-            runAtMinutes = runAtMinutes,
-            day = day,
-            nowMillis = nowMillis,
-            state = state,
-        )
-        Log.d(
-            "scheduler decision=$decision day=$day attempts=${state.attemptCount} " +
-                "attemptDay=${state.attemptDay} successDay=${state.successfulDay} " +
-                "retryAt=${state.nextRetryAtMillis}",
-        )
-        if (decision != DailyScheduleDecision.RUN) return
-        // **只有"模块启动的元宝"才自动执行**（2026-11-14 用户要求）。
-        // 到点了但用户是自己打开元宝的 —— 只同步一次进度，不抢着跑任务，
-        // 也不消耗今天的重试次数（免得真正的自动轮次还没开始就被扣光）。
-        if (!armed) {
-            Log.d("scheduler: 非模块启动（无 arming）→ 本轮只读进度，不执行")
-            runCatching { syncVisibleProgress("passive_read", allowScroll = false) }
-            return
-        }
-        // 免 root 版：调度器跑在自己的进程里，元宝在不在前台是**不确定**的。
-        // 如果这会儿元宝不在前台，就不要把这一次算进"今天已尝试 3 次"的配额 ——
-        // 否则一天里前面三次恰好都在后台空转，之后用户真的打开元宝时反而
-        // 因为配额用尽而不再执行（最坏的体验：用户以为这软件根本没在工作）。
-        // 这里只**看**不动手：真正需要拉起元宝时由 perform() 里的守卫负责。
-        if (BuildConfig.STANDALONE && !adapter.isHostForeground()) {
-            Log.d("scheduler: 元宝不在前台 → 本轮不计入重试次数，等用户打开元宝后再跑")
-            return
-        }
-        saveScheduleState(schedulePolicy.recordStarted(state, day, nowMillis))
-        welfareSuppressedUntil = SystemClock.uptimeMillis() + WELFARE_COOLDOWN_MS
-        requestPass(force = true, source = "daily_schedule", scheduledDay = day)
-    }
-
-    private fun requestPass(force: Boolean, source: String, scheduledDay: Int? = null) {
+    private fun requestPass(force: Boolean, source: String) {
         synchronized(lock) {
             if (force) pendingForcedPass = true
             pendingSource = source
-            if (scheduledDay != null) pendingScheduledDay = scheduledDay
             if (passQueued || passRunning) return
             passQueued = true
         }
@@ -290,14 +219,11 @@ internal class DailyTaskRunner(
 
     private fun executeQueuedPass() {
         val source: String
-        val scheduledDay: Int?
         synchronized(lock) {
             passQueued = false
             passRunning = true
             source = pendingSource
-            scheduledDay = pendingScheduledDay
             pendingSource = "unknown"
-            pendingScheduledDay = null
             pendingForcedPass = false
         }
         EmergencyStop.bind(context)
@@ -322,18 +248,6 @@ internal class DailyTaskRunner(
         } catch (t: Throwable) {
             Log.e("daily pass failed", t)
         } finally {
-            if (scheduledDay != null) {
-                val finished = schedulePolicy.recordFinished(
-                    state = loadScheduleState(),
-                    day = scheduledDay,
-                    success = passSucceeded,
-                )
-                saveScheduleState(finished)
-                Log.d(
-                    "scheduled pass finished day=$scheduledDay success=$passSucceeded " +
-                        "attempts=${finished.attemptCount} retryAt=${finished.nextRetryAtMillis}",
-                )
-            }
             val rerun: Boolean
             synchronized(lock) {
                 passRunning = false
@@ -559,30 +473,6 @@ internal class DailyTaskRunner(
             if (attempt < maxAttempts) SystemClock.sleep(task.delayMs)
         }
         Log.d("${task.kind.title}: 本次未达到 ${TaskRequirements.of(task.kind)}/${TaskRequirements.of(task.kind)}，保留给下一次重试")
-    }
-
-    private fun loadScheduleState(): DailyScheduleState = DailyScheduleState(
-        successfulDay = YuanbaoSharedStore.getInt(context, CONFIG_PREFS, STATE_SUCCESSFUL_DAY, 0),
-        attemptDay = YuanbaoSharedStore.getInt(context, CONFIG_PREFS, STATE_ATTEMPT_DAY, 0),
-        attemptCount = YuanbaoSharedStore.getInt(context, CONFIG_PREFS, STATE_ATTEMPT_COUNT, 0),
-        nextRetryAtMillis = YuanbaoSharedStore.getInt(
-            context,
-            CONFIG_PREFS,
-            STATE_NEXT_RETRY_SECONDS,
-            0,
-        ).toLong() * 1_000L,
-    )
-
-    private fun saveScheduleState(state: DailyScheduleState) {
-        YuanbaoSharedStore.putInt(context, CONFIG_PREFS, STATE_SUCCESSFUL_DAY, state.successfulDay)
-        YuanbaoSharedStore.putInt(context, CONFIG_PREFS, STATE_ATTEMPT_DAY, state.attemptDay)
-        YuanbaoSharedStore.putInt(context, CONFIG_PREFS, STATE_ATTEMPT_COUNT, state.attemptCount)
-        YuanbaoSharedStore.putInt(
-            context,
-            CONFIG_PREFS,
-            STATE_NEXT_RETRY_SECONDS,
-            (state.nextRetryAtMillis / 1_000L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
-        )
     }
 
     private fun syncVisibleProgress(source: String, allowScroll: Boolean = true): Int {

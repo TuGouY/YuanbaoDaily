@@ -74,17 +74,5 @@
             android:name=".automation.AutomationCommandService"
             android:exported="true"
             tools:ignore="ExportedService" />
-        <receiver
-            android:name=".task.DailyAlarmReceiver"
-            android:enabled="true"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.TIME_SET" />
-                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
-                <action android:name="me.codex.yuanbaodaily.action.DAILY_ALARM" />
-            </intent-filter>
-        </receiver>
-    </application>
+</application>
 </manifest>

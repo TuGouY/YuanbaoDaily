@@ -14,7 +14,6 @@ import me.codex.yuanbaodaily.BuildConfig
 import me.codex.yuanbaodaily.automation.AutomationAccessibilityService
 import me.codex.yuanbaodaily.automation.AutomationCommandDispatcher
 import me.codex.yuanbaodaily.automation.RootInputController
-import me.codex.yuanbaodaily.task.AlarmBootstrap
 
 /** Exported only as a narrow key/value bridge for the injected host process. */
 class YuanbaoConfigProvider : ContentProvider() {
@@ -78,7 +77,6 @@ class YuanbaoConfigProvider : ContentProvider() {
         )
         // provider 跑在模块自己的进程里（只是被宿主调用），所以这里也是
         // "模块进程起来了"的一个可信信号。见 AlarmBootstrap。
-        runCatching { AlarmBootstrap.arm(moduleContext, "provider.onCreate") }
         return true
     }
 

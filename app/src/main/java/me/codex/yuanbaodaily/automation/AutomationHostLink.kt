@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import me.codex.yuanbaodaily.hook.Log
-import me.codex.yuanbaodaily.task.AlarmBootstrap
 
 /**
  * Hands the module's command Binder to the injected host process.
@@ -36,7 +35,6 @@ internal object AutomationHostLink {
             // 模块进程活着 → 顺手把闹钟武装上。见 AlarmBootstrap：真机上曾经
             // 因为只靠 MainActivity/BOOT_COMPLETED 注册，导致 `dumpsys alarm`
             // 里一条模块闹钟都没有。
-            AlarmBootstrap.arm(appContext, "hostLink:$reason")
             // The binder travels inside a Bundle (`putBinder`); a Binder is not
             // Parcelable on its own, so it cannot be a plain Intent extra.
             val payload = Bundle().apply {
