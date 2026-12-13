@@ -32,7 +32,7 @@ object Readiness {
             val injected = runCatching { AutomationBridge.ping(context) }.getOrDefault(false)
             listOf(
                 Item(
-                    title = "LSPosed 已激活",
+                    title = "LSPosed",
                     ok = injected,
                     hint = "未检测到注入。请确认 LSPosed 中已启用本模块，并勾选「元宝」作用域，然后重启元宝。",
                 ),
@@ -48,7 +48,7 @@ object Readiness {
             val shizukuOk = status != null && status.channel != PrivilegedPolicy.Channel.NONE
             listOf(
                 Item(
-                    title = "Shizuku 已激活",
+                    title = "Shizuku",
                     ok = shizukuOk,
                     hint = "未激活。请先打开 Shizuku 并保持运行，再在本模块里授权。",
                 ),

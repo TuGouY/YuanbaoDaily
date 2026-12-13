@@ -58,13 +58,11 @@ class MainActivity : Activity() {
     private lateinit var store: TaskStore
 
     /** 免 root 版专属：特权通道（Shizuku / adb 授权）状态行。 */
-    private var privilegeStatusLabel: TextView? = null
 
     /** 免 root 版专属：「授权 Shizuku」按钮（只在 Shizuku 在跑、还没授权时显示）。 */
     private var shizukuButton: TextView? = null
 
     /** 特权状态探测的节流（Shizuku binder 调用没必要每 3 秒一次）。 */
-    private var privilegeCheckedAt = 0L
 
     /**
      * Shizuku 授权结果回调。
@@ -76,8 +74,6 @@ class MainActivity : Activity() {
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode == PrivilegedAccess.REQUEST_CODE) {
                 Log.w("ui: Shizuku 授权结果 requestCode=$requestCode grantResult=$grantResult")
-                privilegeCheckedAt = 0L
-                uiHandler.post { refreshPrivilege() }
             }
         }
 
@@ -238,8 +234,6 @@ class MainActivity : Activity() {
         content.addView(permissionCard, LinearLayout.LayoutParams(-1, -2))
         content.addView(space(12))
         if (!BuildConfig.ROOT_MODE) {
-            content.addView(buildLiteCard(), LinearLayout.LayoutParams(-1, -2))
-            content.addView(space(12))
         }
 
         content.addView(buildReadinessCard(), LinearLayout.LayoutParams(-1, -2))
@@ -379,7 +373,6 @@ class MainActivity : Activity() {
                     else -> Color.rgb(190, 94, 57)
                 },
             )
-            if (!BuildConfig.ROOT_MODE) refreshPrivilege()
         }
     }
 
@@ -467,7 +460,15 @@ class MainActivity : Activity() {
         val status = text("检测中…", 12, Color.rgb(137, 140, 158), false)
         card.addView(status)
         Thread {
-            val items = runCatching { Readiness.items(this) }.getOrDefault(emptyList())
+            // 冷启动时无障碍往往还没绑上（服务连上来要 1~3 秒），
+            // 一次判死会把"已开启"显示成 ✘。这里重试几次，最多等 4 秒。
+            var items = runCatching { Readiness.items(this) }.getOrDefault(emptyList())
+            repeat(4) {
+                if (items.all { it.ok }) return@repeat
+                if (items.none { !it.ok }) return@repeat
+                Thread.sleep(1_000L)
+                items = runCatching { Readiness.items(this) }.getOrDefault(items)
+            }
             val blocker = items.firstOrNull { !it.ok }
             runOnUiThread {
                 rows.removeAllViews()
@@ -499,7 +500,7 @@ class MainActivity : Activity() {
 
     private fun blockIfNotReady(): Boolean {
         val blocker = readinessBlocker() ?: return false
-        Toast.makeText(this, "请先激活「${blocker.title}」\n${blocker.message}", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "${blocker.title} 未就绪\n${blocker.message}", Toast.LENGTH_LONG).show()
         return true
     }
 
@@ -577,134 +578,6 @@ class MainActivity : Activity() {
     }
 
     private fun config() = getSharedPreferences("yuanbao_daily_config", MODE_PRIVATE)
-
-    /**
-     * **免 root 版专属卡片**：机型适配 + 特权通道。
-     *
-     * 分两块，因为它们解决的是两件不同的事：
-     * 1. **机型适配**：不同厂商后台策略不同，"自启动/关联启动/省电"的开关位置
-     *    也完全不同（见 [DeviceVendorPolicy]）。这里按检测到的厂商给出**各自的路径**，
-     *    而不是只写 ColorOS 那一套。
-     * 2. **特权通道**：无障碍掉线后能不能自愈，取决于有没有 Shizuku 或 adb 授权。
-     *    Shizuku 在跑但没授权时，这里直接给一个「授权 Shizuku」按钮。
-     */
-    private fun buildLiteCard(): LinearLayout {
-        val vendor = DeviceVendorPolicy.detect(Build.MANUFACTURER.orEmpty(), Build.BRAND.orEmpty())
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(15), dp(13), dp(15), dp(13))
-            background = rounded(Color.WHITE, 14)
-        }
-        card.addView(text("免 root 版 · 后台运行设置", 13, Color.rgb(55, 58, 80), true))
-        card.addView(
-            text(DeviceVendorPolicy.hint(vendor), 12, Color.rgb(110, 114, 136), false).apply {
-                setPadding(0, dp(4), 0, dp(6))
-            },
-        )
-        DeviceVendorPolicy.requiredToggles(vendor).forEach { line ->
-            card.addView(
-                text("· $line", 11, Color.rgb(120, 124, 146), false).apply {
-                    setPadding(dp(2), dp(2), 0, dp(2))
-                },
-            )
-        }
-
-        privilegeStatusLabel = text("特权通道：检查中…", 11, Color.rgb(137, 140, 158), false).apply {
-            setPadding(0, dp(9), 0, 0)
-        }
-        card.addView(privilegeStatusLabel)
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8), 0, 0)
-        }
-        shizukuButton = TextView(this).apply {
-            text = "授权 Shizuku"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = rounded(Color.rgb(101, 88, 245), 10)
-            visibility = View.GONE
-            setOnClickListener {
-                val requested = runCatching {
-                    Shizuku.requestPermission(PrivilegedAccess.REQUEST_CODE)
-                    true
-                }.onFailure {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "无法请求授权：" + (it.message ?: it.javaClass.simpleName),
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }.getOrDefault(false)
-                if (requested) Log.w("ui: 已请求 Shizuku 授权")
-            }
-        }
-        row.addView(shizukuButton)
-
-        val details = TextView(this).apply {
-            text = "应用设置"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(101, 88, 245))
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = rounded(Color.rgb(241, 239, 255), 10)
-            setOnClickListener {
-                // 用**系统标准**的应用详情页，不硬跳厂商的安全中心 ——
-                // 厂商组件名在版本之间会变，跳错时用户以为设置好了，其实没有。
-                runCatching {
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            android.net.Uri.parse("package:$packageName"),
-                        ),
-                    )
-                }.onFailure {
-                    Toast.makeText(this@MainActivity, "系统未提供应用设置入口", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        val lp = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) }
-        row.addView(details, lp)
-        card.addView(row)
-        return card
-    }
-
-    /**
-     * 刷新"特权通道"那一行。
-     *
-     * 探测要碰 Shizuku 的 binder，所以放到后台线程；UI 只读结果。
-     * 节流 5 秒：这个界面的 refresh 每 3 秒跑一次，没必要每次都问一遍。
-     */
-    private fun refreshPrivilege() {
-        if (BuildConfig.ROOT_MODE) return
-        val label = privilegeStatusLabel ?: return
-        val now = System.currentTimeMillis()
-        if (now - privilegeCheckedAt < 5_000L) return
-        privilegeCheckedAt = now
-        Thread({
-            val status = runCatching { PrivilegedAccess.status(applicationContext) }.getOrNull()
-            uiHandler.post {
-                if (isFinishing || isDestroyed) return@post
-                if (status == null) {
-                    label.text = "特权通道：检测失败"
-                    label.setTextColor(Color.rgb(190, 94, 57))
-                    return@post
-                }
-                label.text = "特权通道：" + status.explanation
-                label.setTextColor(
-                    if (status.usable) Color.rgb(42, 148, 101) else Color.rgb(190, 130, 57),
-                )
-                // 只有"Shizuku 在跑但本应用没授权"时才给按钮 ——
-                // 没装 Shizuku 时给按钮没意义（点了只会抛异常）。
-                shizukuButton?.visibility = if (status.shizukuAlive && !status.shizukuGranted) {
-                    View.VISIBLE
-                } else {
-                    View.GONE
-                }
-            }
-        }, "YuanbaoDailyPrivilegeProbe").apply { isDaemon = true }.start()
-    }
 
     private fun text(value: String, size: Int, color: Int, bold: Boolean): TextView = TextView(this).apply {
         text = value
