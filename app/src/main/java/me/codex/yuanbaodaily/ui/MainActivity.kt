@@ -242,6 +242,9 @@ class MainActivity : Activity() {
             content.addView(space(12))
         }
 
+        content.addView(buildReadinessCard(), LinearLayout.LayoutParams(-1, -2))
+        content.addView(space(12))
+
         // 只保留「立即执行一次」整行按钮：原「执行时间」框与并排的「重置今日」都被判定为无用入口，已删除。
         val runNow = TextView(this).apply {
             text = "立即执行一次"
@@ -251,6 +254,7 @@ class MainActivity : Activity() {
             setPadding(dp(14), dp(12), dp(14), dp(12))
             background = rounded(Color.rgb(101, 88, 245), 12)
             setOnClickListener {
+                if (blockIfNotReady()) return@setOnClickListener
                 val previous = config().getLong("run_request_id", 0L)
                 val requestId = maxOf(System.currentTimeMillis(), previous + 1L)
                 val written = config().edit()
@@ -446,6 +450,59 @@ class MainActivity : Activity() {
                 .putExtra(RunRequest.EXTRA_SOURCE, source),
         )
     }
+    /**
+     * 开工前体检卡片：LSPosed/Shizuku + 无障碍。
+     *
+     * 不满足时**不允许跳元宝** —— 进去也只会乱滑，用户还以为是 bug。
+     * 检测放在后台线程，ping 宿主可能要一两秒，别卡住界面。
+     */
+    private fun buildReadinessCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(Color.WHITE, 14)
+        }
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(rows)
+        val status = text("检测中…", 12, Color.rgb(137, 140, 158), false)
+        card.addView(status)
+        Thread {
+            val items = runCatching { Readiness.items(this) }.getOrDefault(emptyList())
+            val blocker = items.firstOrNull { !it.ok }
+            runOnUiThread {
+                rows.removeAllViews()
+                items.forEach { item ->
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(4), 0, dp(4))
+                    }
+                    row.addView(text(if (item.ok) "✔" else "✘", 13, if (item.ok) Color.rgb(42, 148, 101) else Color.rgb(214, 69, 69), true))
+                    row.addView(
+                        text("  ${item.title}", 13, Color.rgb(45, 48, 68), false),
+                        LinearLayout.LayoutParams(0, -2, 1f),
+                    )
+                    rows.addView(row)
+                }
+                status.text = blocker?.hint ?: "条件齐备，可以开始"
+                status.setTextColor(
+                    if (blocker == null) Color.rgb(42, 148, 101) else Color.rgb(214, 69, 69),
+                )
+            }
+        }.start()
+        return card
+    }
+
+    /** 条件不满足就拦下来，并告诉用户缺什么。 */
+    private fun readinessBlocker(): Readiness.Blocker? =
+        runCatching { Readiness.blocker(this) }.getOrNull()
+
+    private fun blockIfNotReady(): Boolean {
+        val blocker = readinessBlocker() ?: return false
+        Toast.makeText(this, "请先激活「${blocker.title}」\n${blocker.message}", Toast.LENGTH_LONG).show()
+        return true
+    }
+
     private fun taskCard(task: DailyTask): View {
         val progress = store.progress(task)
         val card = LinearLayout(this).apply {
@@ -499,6 +556,7 @@ class MainActivity : Activity() {
      * 这个只做用户点的这一项，做完不再做任何操作。
      */
     private fun requestSingleTask(task: DailyTask) {
+        if (blockIfNotReady()) return
         if (store.progress(task).done) {
             Toast.makeText(this, "「${task.kind.title}」今日已完成", Toast.LENGTH_SHORT).show()
             return

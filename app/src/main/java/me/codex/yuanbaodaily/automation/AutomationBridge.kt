@@ -170,6 +170,17 @@ internal object AutomationBridge {
      *
      * 返回 null 表示通道本身不可达（无障碍服务没起来）；`ok=false` 表示系统拒绝了截图。
      */
+    /**
+     * 探一下宿主通道是否活着。
+     *
+     * root 版只有 LSPosed 真的把模块注入进元宝、并且宿主侧命令分发器起来，
+     * 这个调用才会有返回；拿不到就说明"没注入/没激活"。
+     * 免 root 版这条通道走无障碍服务，不用于判断 Shizuku。
+     */
+    fun ping(context: Context): Boolean =
+        runCatching { action(context, AutomationAccessibilityService.ACTION_STATUS) != null }
+            .getOrDefault(false)
+
     /** 回桌面（任务收尾用，让元宝退到后台）。 */
     fun goHome(context: Context): Boolean =
         action(context, AutomationAccessibilityService.ACTION_HOME)
