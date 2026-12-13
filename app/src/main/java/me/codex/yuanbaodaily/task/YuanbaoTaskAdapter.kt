@@ -146,7 +146,15 @@ internal class YuanbaoTaskAdapter(
         dismissRewardDialog("progress")
         val first = readScreenText(logSample = false)
         if (!looksLikeWelfareCenter(first)) return emptyMap()
-        var fromText = parseProgressText(first)
+        // root 版：直接用 WebView 的 innerText 一次读全（不用滚 6 屏）。
+        val jsText = if (BuildConfig.ROOT_MODE) webInnerText() else null
+        val fullText = if (jsText != null && jsText.length > first.length) {
+            Log.d("progress: 用 JS innerText 读全页 ${first.length}→${jsText.length} 字")
+            jsText
+        } else {
+            first
+        }
+        var fromText = parseProgressText(fullText)
         // 接口数据先取：它一次给全五项，且是服务端口径。
         // 做同款那块文字里根本没有 x/3，只能靠这条。
         // 包一层 runCatching：接口/JS 出任何岔子都退回文字解析，不能把整次读进度拖挂。
@@ -167,7 +175,7 @@ internal class YuanbaoTaskAdapter(
         // 接口已经读到全五项就不用再滚动捞文字了（滚动是最慢的一步）。
         val scrollScanAllowed = allowScroll &&
             android.os.SystemClock.uptimeMillis() - lastScrollScanAt > SCROLL_SCAN_INTERVAL_MS
-        if (scrollScanAllowed &&
+        if (scrollScanAllowed && jsText == null &&
             fromText.size < DailyTaskKind.entries.size &&
             fromApi.size < DailyTaskKind.entries.size
         ) {
@@ -770,6 +778,33 @@ internal class YuanbaoTaskAdapter(
             recovered = true
         }
         return recovered
+    }
+
+    /** 只把界面带回福利中心，**不读进度**（批量模式下用，省掉 6 屏滚动）。 */
+    fun returnToWelfare(): Boolean = ensureWelfareCenter()
+
+    /**
+     * 发送后"等页面有反应"，替代固定 3.5 秒。
+     *
+     * 判据：整屏文字比发送前多出 20 字以上，或出现"停止生成/重新生成"这类生成中标志。
+     * 最少等 1.5 秒（避免刚点完就判"没变化"），最多等 6 秒。
+     */
+    fun settleAfterAttempt(maxMs: Long = 6_000L, minMs: Long = 1_500L) {
+        val base = readScreenText(logSample = false)
+        val baseLen = base.length
+        val start = android.os.SystemClock.uptimeMillis()
+        pause(minMs)
+        while (android.os.SystemClock.uptimeMillis() - start < maxMs) {
+            val now = readScreenText(logSample = false)
+            if (now.length > baseLen + 20 ||
+                now.contains("停止生成") || now.contains("重新生成")
+            ) {
+                Log.d("settle: 页面已有反应（${now.length - baseLen} 字）→ 继续")
+                return
+            }
+            pause(300L)
+        }
+        Log.d("settle: 等满 ${maxMs / 1000}s 页面无变化 → 继续")
     }
 
     private fun ensureWelfareCenter(): Boolean {
@@ -5255,6 +5290,15 @@ internal class YuanbaoTaskAdapter(
     private fun readableText(view: View): String = when (view) {
         is TextView -> view.text?.toString().orEmpty()
         else -> view.contentDescription?.toString().orEmpty()
+    }
+
+    /** 用 WebView 的 innerText 一次拿整页文字（root 版可用，替代 6 屏滚动）。 */
+    private fun webInnerText(): String? {
+        val activity = resumedActivity ?: return null
+        val webView = onMain { findWebView(activity.window?.decorView) } ?: return null
+        return runCatching {
+            evaluateJavascript(webView, "(document.body&&document.body.innerText||'').slice(0,20000)")
+        }.getOrNull()?.takeIf { it.length > 200 }
     }
 
     private fun clickWebTextExact(aliases: List<String>): Boolean {

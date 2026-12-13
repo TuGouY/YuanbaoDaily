@@ -447,14 +447,26 @@ internal class DailyTaskRunner(
                 Log.w("${task.kind.title}: 人工阻塞（登录/验证/扫码），本轮到此为止，不再重试")
                 return
             }
-            Log.d(
-                "${task.kind.title}: actionStarted=${result.actionStarted} " +
-                    "等待 ${VERIFY_DELAY_MS / 1_000}s 后回到“我们→福利中心”复核",
-            )
-            SystemClock.sleep(VERIFY_DELAY_MS)
-            openWelfareAndSync("verify:${task.kind.id}")
+            // **批量模式**（2026-12-13）：每项直接连着做满次数，**中间不再回福利中心复核**。
+            //
+            // 旧流程每做一次就"回福利中心 → 滚 6 屏读进度"，一次复核 20~30 秒；
+            // 同行模块的做法是每项做满 3 次、最后统一查一次，一轮能省 1~2 分钟。
+            // 这里改成：发送后只等"页面有反应"（而不是固定 3.5 秒），再回福利中心点下一次。
+            if (result.confirmedProgress != null &&
+                result.confirmedProgress >= TaskRequirements.of(task.kind)
+            ) {
+                Log.d("${task.kind.title}: 本项执行时已确认满额 → 提前结束补做")
+                store.setConfirmed(task, result.confirmedProgress)
+                return
+            }
+            adapter.settleAfterAttempt()
+            val back = adapter.returnToWelfare()
+            Log.d("${task.kind.title}: 回到福利中心=$back（批量模式，暂不读进度）")
+            if (!back) {
+                Log.w("${task.kind.title}: 回不到福利中心 → 停止本项补做")
+                return
+            }
             val after = store.progress(task)
-            Log.d("${task.kind.title}: 复核 ${after.completed}/${after.required}")
             if (after.done) {
                 Log.d("${task.kind.title}: 已确认完成 ${after.completed}/${after.required}")
                 return
