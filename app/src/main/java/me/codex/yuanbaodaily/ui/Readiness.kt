@@ -29,7 +29,19 @@ object Readiness {
         val accessibilityOn = runCatching { AutomationAccessibilityService.isConnected() }
             .getOrDefault(false)
         return if (BuildConfig.ROOT_MODE) {
-            val injected = runCatching { AutomationBridge.ping(context) }.getOrDefault(false)
+            // 宿主没在跑时 ping 必然失败，但那不代表没激活。
+            // 先拉一次元宝、等它把模块加载起来，再 ping —— 这才是"LSPosed 有没有生效"的真判据。
+            var injected = runCatching { AutomationBridge.ping(context) }.getOrDefault(false)
+            if (!injected) {
+                runCatching {
+                    val intent = context.packageManager
+                        .getLaunchIntentForPackage("com.tencent.hunyuan.app.chat")
+                    intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent!!)
+                }
+                Thread.sleep(2_000L)
+                injected = runCatching { AutomationBridge.ping(context) }.getOrDefault(false)
+            }
             listOf(
                 Item(
                     title = "LSPosed",

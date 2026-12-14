@@ -971,6 +971,11 @@ internal class YuanbaoTaskAdapter(
             // 每轮都先归零：卡片点完了（all-used）就要老老实实回退到"写文案发送"，
             // 不能留着上一轮的 true，否则会跳过发送、白跑一轮。
             askAnsweredByQuizCard = false
+            // **先领「每日问元宝得积分」的签到积分**（2026-12-14 反馈）：
+            // 那张卡右侧的「去提问」才是"今天问过一句"的入口，
+            // 只点趣问卡片不会让第 N 天的 6000 分变成已领取，卡片会一直是绿的。
+            // 点它进对话后，后面正常流程会写入问题并发送。
+            if (clickDailyAskStreak()) return true
             if (clickQuizAskCard()) return true
         }
         val cta = task.cta()
@@ -1112,6 +1117,25 @@ internal class YuanbaoTaskAdapter(
      * 是列表行里的单个按钮，永远不会和别的一行并排，用这条区分不会误点到它。
      * 返回 true 表示已经点出去（[askAnsweredByQuizCard] 随之置位，跳过后续发送）。
      */
+    /**
+     * 点「每日问元宝得积分」卡片上的「去提问」。
+     *
+     * 判据只看这一块的窗口内有没有「去提问」：
+     * 已领取时这块显示「今日已完成」，按钮消失，自然不会命中。
+     */
+    private fun clickDailyAskStreak(): Boolean {
+        val text = readScreenText(logSample = false)
+        val idx = text.indexOf("每日问元宝")
+        if (idx < 0) return false
+        val window = text.substring(idx, minOf(idx + 300, text.length))
+        if (!window.contains("去提问")) return false
+        val clicked = clickWebTextExact(listOf("去提问")) ||
+            AutomationBridge.clickText(context, listOf("去提问"), allowContains = false)
+        Log.d("ask: 每日问元宝签到 → 点「去提问」=$clicked")
+        if (clicked) pause(2_000L)
+        return clicked
+    }
+
     private fun clickQuizAskCard(): Boolean {
         val activity = resumedActivity ?: return false
         val webView = onMain { findWebView(activity.window?.decorView) } ?: return false
