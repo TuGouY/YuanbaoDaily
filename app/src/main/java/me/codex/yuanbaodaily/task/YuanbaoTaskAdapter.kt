@@ -780,6 +780,21 @@ internal class YuanbaoTaskAdapter(
         return recovered
     }
 
+    /**
+     * 福利中心「每日问元宝得积分」那张卡还有没有「去提问」。
+     *
+     * 有 = 今天的签到分（第 N 天 5000/6000/8000…）还没领；
+     * 已领时这块显示「今日已完成」，按钮消失。
+     * 只读当前屏，调用前需确保在福利中心。
+     */
+    fun hasUnclaimedAskStreak(): Boolean {
+        val text = readScreenText(logSample = false)
+        val idx = text.indexOf("每日问元宝")
+        if (idx < 0) return false
+        val window = text.substring(idx, minOf(idx + 300, text.length))
+        return window.contains("去提问")
+    }
+
     /** 只把界面带回福利中心，**不读进度**（批量模式下用，省掉 6 屏滚动）。 */
     fun returnToWelfare(): Boolean = ensureWelfareCenter()
 

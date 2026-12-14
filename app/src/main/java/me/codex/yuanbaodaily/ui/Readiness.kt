@@ -25,14 +25,14 @@ object Readiness {
     /** 某一项不满足时给用户看的一句话。 */
     data class Blocker(val title: String, val message: String)
 
-    fun items(context: Context): List<Item> {
+    fun items(context: Context, allowLaunch: Boolean = false): List<Item> {
         val accessibilityOn = runCatching { AutomationAccessibilityService.isConnected() }
             .getOrDefault(false)
         return if (BuildConfig.ROOT_MODE) {
             // 宿主没在跑时 ping 必然失败，但那不代表没激活。
             // 先拉一次元宝、等它把模块加载起来，再 ping —— 这才是"LSPosed 有没有生效"的真判据。
             var injected = runCatching { AutomationBridge.ping(context) }.getOrDefault(false)
-            if (!injected) {
+            if (!injected && allowLaunch) {
                 runCatching {
                     val intent = context.packageManager
                         .getLaunchIntentForPackage("com.tencent.hunyuan.app.chat")
@@ -74,8 +74,8 @@ object Readiness {
     }
 
     /** 返回第一个不满足项；都满足返回 null。 */
-    fun blocker(context: Context): Blocker? {
-        val item = items(context).firstOrNull { !it.ok } ?: return null
+    fun blocker(context: Context, allowLaunch: Boolean = false): Blocker? {
+        val item = items(context, allowLaunch).firstOrNull { !it.ok } ?: return null
         return Blocker(item.title, item.hint)
     }
 }

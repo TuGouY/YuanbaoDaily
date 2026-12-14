@@ -496,7 +496,7 @@ class MainActivity : Activity() {
 
     /** 条件不满足就拦下来，并告诉用户缺什么。 */
     private fun readinessBlocker(): Readiness.Blocker? =
-        runCatching { Readiness.blocker(this) }.getOrNull()
+        runCatching { Readiness.blocker(this, allowLaunch = true) }.getOrNull()
 
     private fun blockIfNotReady(): Boolean {
         val blocker = readinessBlocker() ?: return false

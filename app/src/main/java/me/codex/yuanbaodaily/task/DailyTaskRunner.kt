@@ -284,6 +284,19 @@ internal class DailyTaskRunner(
             }
             if (pending.isEmpty() && only == null) {
                 Log.d("daily pass: 今日五项均已完成，无需执行")
+                // **五项做完不等于签到分领到了**（2026-12-14 反馈）：
+                // 「每日问元宝得积分」那张卡要单独点「去提问」问一句才算签到，
+                // 第 N 天的 6000 分一直保持绿色。这里补一次。
+                openWelfareAndSync("streak-check")
+                if (adapter.hasUnclaimedAskStreak()) {
+                    Log.d("daily pass: 问元宝签到未领 -> 补跑一次 ASK")
+                    adapter.perform(DailyTaskKind.ASK, 1)
+                    adapter.settleAfterAttempt()
+                    openWelfareAndSync("streak-claimed")
+                    Log.d("daily pass: 补领后仍显示未领=" + adapter.hasUnclaimedAskStreak())
+                } else {
+                    Log.d("daily pass: 问元宝签到已领，无需补")
+                }
                 closeAppsAfterAllDone()
                 return true
             }
