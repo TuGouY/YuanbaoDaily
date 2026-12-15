@@ -81,8 +81,18 @@ jobs:
           name: YuanbaoDaily-apk
           path: dist/*.apk
 
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
+      # 有 release-notes/<tag>.md 就整段用它当正文；
+      # 没有才退回 GitHub 自动生成（只会列 PR，直推 main 时只有一行 Full Changelog）。
+      - name: Attach to release (with notes)
+        if: startsWith(github.ref, 'refs/tags/v') && hashFiles(format('release-notes/{0}.md', github.ref_name)) != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk
+          body_path: release-notes/${{ github.ref_name }}.md
+          generate_release_notes: false
+
+      - name: Attach to release (auto notes)
+        if: startsWith(github.ref, 'refs/tags/v') && hashFiles(format('release-notes/{0}.md', github.ref_name)) == ''
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.apk
