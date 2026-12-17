@@ -22,8 +22,22 @@ internal object PrivilegedAccess {
     /** 执行 `settings put` 的超时。正常几十毫秒，超时说明 Shizuku 那边卡住了。 */
     private const val SHELL_TIMEOUT_MS = 5_000L
 
-    /** Shizuku 的包名。用它判断"装了没有"——binder 不在时不能直接问 Shizuku。 */
-    private const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
+    /**
+     * 认得出的 Shizuku 系管理器包名。
+     *
+     * 只认官方包名是不够的：用户换了同协议衍生版（如 Stellar，包名 `roro.stellar.manager`），
+     * 协议、授权、binder 全都通，唯独包名对不上 → 界面误报"未安装"。
+     * 这里列出已知包名，另外 status() 里还会用 pingBinder() 兜底（不依赖包名）。
+     */
+    private val SHIZUKU_PACKAGES = listOf(
+        "moe.shizuku.privileged.api",
+        "roro.stellar.manager",
+    )
+
+    /** 返回本机安装的 Shizuku 系管理器包名；都没装返回 null。 */
+    fun shizukuManagerPackage(context: Context): String? = SHIZUKU_PACKAGES.firstOrNull { pkg ->
+        runCatching { context.packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+    }
 
     /** 一次通道探测的完整快照，供日志与界面共用。 */
     data class Status(
@@ -43,8 +57,9 @@ internal object PrivilegedAccess {
 
     fun status(context: Context): Status {
         val hasDirect = hasDirectPermission(context)
-        val installed = isShizukuInstalled(context)
-        val alive = installed && runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        // binder 能不能 ping 通，不依赖包名：衍生版就算不在名单里，只要协议通就算活着。
+        val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        val installed = isShizukuInstalled(context) || alive
         val granted = alive && runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
@@ -69,10 +84,9 @@ internal object PrivilegedAccess {
             PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
 
-    fun isShizukuInstalled(context: Context): Boolean = runCatching {
-        context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
-        true
-    }.getOrDefault(false)
+    fun isShizukuInstalled(context: Context): Boolean =
+        shizukuManagerPackage(context) != null ||
+            runCatching { Shizuku.pingBinder() }.getOrDefault(false)
 
     /** Shizuku 在跑、但本应用还没授权时返回 true —— 界面据此显示"授权 Shizuku"按钮。 */
     fun canRequestShizuku(context: Context): Boolean {

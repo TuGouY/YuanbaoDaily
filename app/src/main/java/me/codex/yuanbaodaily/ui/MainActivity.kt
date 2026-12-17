@@ -572,9 +572,9 @@ class MainActivity : Activity() {
                                     background = rounded(Color.rgb(101, 88, 245), 10)
                                     setOnClickListener {
                                         runCatching {
-                                            val i = packageManager.getLaunchIntentForPackage(
-                                                "moe.shizuku.privileged.api",
-                                            )
+                                            val manager = PrivilegedAccess.shizukuManagerPackage(this@MainActivity)
+                                                ?: "moe.shizuku.privileged.api"
+                                            val i = packageManager.getLaunchIntentForPackage(manager)
                                             if (i != null) {
                                                 i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                                                 startActivity(i)
