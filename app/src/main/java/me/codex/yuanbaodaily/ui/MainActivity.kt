@@ -19,6 +19,10 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -146,10 +150,17 @@ class MainActivity : Activity() {
     }
 
     private fun buildScreen(): View {
+        val wallpaper = runCatching { BitmapFactory.decodeResource(resources, R.drawable.bg_soft) }.getOrNull()
+        GlassWallpaper.bitmap = wallpaper
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.rgb(247, 248, 252))
+            if (wallpaper != null) {
+                background = BitmapDrawable(resources, wallpaper).apply { gravity = Gravity.FILL }
+            } else {
+                setBackgroundColor(Color.rgb(247, 248, 252))
+            }
             isFillViewport = true
         }
+        GlassWallpaper.refView = scroll
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(14))
@@ -176,7 +187,7 @@ class MainActivity : Activity() {
         val permissionCard = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(13), dp(9), dp(13), dp(9))
-            background = rounded(Color.WHITE, 14)
+            background = null
         }
         val permissionText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         permissionText.addView(text("自动化权限", 13, Color.rgb(55, 58, 80), true))
@@ -200,7 +211,7 @@ class MainActivity : Activity() {
             }
         }
         permissionCard.addView(permissionButton)
-        content.addView(permissionCard, LinearLayout.LayoutParams(-1, -2))
+        content.addView(glassFrame(permissionCard, 14), LinearLayout.LayoutParams(-1, -2))
         content.addView(space(8))
 
         content.addView(buildModeCard(), LinearLayout.LayoutParams(-1, -2))
@@ -253,7 +264,7 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(13), dp(9), dp(13), dp(9))
-            background = rounded(Color.WHITE, 14)
+            background = null
             isClickable = true
             isFocusable = true
             setOnClickListener { openChannel() }
@@ -278,7 +289,7 @@ class MainActivity : Activity() {
         })
         card.addView(body, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
         card.addView(text("›", 20, Color.rgb(170, 173, 188), false))
-        return card
+        return glassFrame(card, 14)
     }
 
     private fun openChannel() {
@@ -297,13 +308,24 @@ class MainActivity : Activity() {
         Toast.makeText(this, "已复制频道链接：$CHANNEL_URL", Toast.LENGTH_SHORT).show()
     }
 
+    private var taskSig: String? = null
+
     private fun refresh() {
         if (!::taskList.isInitialized) return
-        taskList.removeAllViews()
-        DEFAULT_TASKS.forEachIndexed { index, task ->
-            taskList.addView(taskCard(task), LinearLayout.LayoutParams(-1, -2).apply {
-                if (index > 0) topMargin = dp(6)
-            })
+        // 每 3 秒的轮询只在进度真的变了才重建任务卡：
+        // 卡片带 AGSL 玻璃，频繁 removeAllViews/addView 会反复编译着色器、卡顿。
+        val sig = DEFAULT_TASKS.joinToString("|") { t ->
+            val pr = store.progress(t)
+            "${pr.done}:${pr.completed}"
+        }
+        if (sig != taskSig || taskList.childCount != DEFAULT_TASKS.size) {
+            taskSig = sig
+            taskList.removeAllViews()
+            DEFAULT_TASKS.forEachIndexed { index, task ->
+                taskList.addView(taskCard(task), LinearLayout.LayoutParams(-1, -2).apply {
+                    if (index > 0) topMargin = dp(6)
+                })
+            }
         }
         if (::accessibilityStatusLabel.isInitialized) {
             val connected = AutomationAccessibilityService.isConnected()
@@ -409,45 +431,86 @@ class MainActivity : Activity() {
      * 检测放在后台线程，ping 宿主可能要一两秒，别卡住界面。
      */
     /** 运行方式：LSPosed / Shizuku 二选一的分段开关（方案 A）。 */
+    /** 运行方式：LSPosed / Shizuku 二选一的液态玻璃分段开关（滑块用强高光玻璃，点击时滑动过渡）。 */
     private fun buildModeCard(): View {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(3), dp(3), dp(3), dp(3))
-            background = rounded(Color.rgb(241, 241, 247), 12)
+        val outer = GlassFrame(this)
+        outer.attachBackdrop(14)
+
+        val pad = dp(4)
+        val seg = FrameLayout(this)
+        val pill = GlassBackdropView(this).apply {
+            cornerRadiusDp = 11
+            strength = 1f
         }
-        val seg = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val current = ModeStore.mode(this)
-        fun cell(label: String, value: String) = TextView(this).apply {
-            text = label
-            textSize = 12.5f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(8))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            val on = current == value
-            setTextColor(if (on) Color.rgb(101, 88, 245) else Color.rgb(137, 140, 158))
-            background = if (on) rounded(Color.WHITE, 9) else null
-            setOnClickListener {
-                if (ModeStore.mode(this@MainActivity) == value) return@setOnClickListener
-                ModeStore.setMode(this@MainActivity, value)
-                Toast.makeText(
-                    this@MainActivity,
-                    "已切换为「$label」，正在重新检测…",
-                    Toast.LENGTH_SHORT,
-                ).show()
-                recreate()
+        seg.addView(pill, FrameLayout.LayoutParams(0, 0))
+
+        val labels = listOf(
+            ModeStore.LSPOSED to "LSPosed · root",
+            ModeStore.SHIZUKU to "Shizuku · 免 root",
+        )
+        val cells = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val textViews = ArrayList<TextView>()
+        var select: (String, String, Boolean) -> Unit = { _, _, _ -> }
+        labels.forEach { (value, label) ->
+            val tv = TextView(this).apply {
+                text = label
+                textSize = 12.5f
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, dp(8))
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                setOnClickListener { select(value, label, true) }
+            }
+            textViews.add(tv)
+            cells.addView(tv)
+        }
+        seg.addView(cells, FrameLayout.LayoutParams(-1, -2))
+
+        fun paint(selected: String, animate: Boolean) {
+            textViews.forEachIndexed { i, tv ->
+                val on = labels[i].first == selected
+                tv.setTextColor(if (on) Color.rgb(70, 54, 214) else Color.rgb(110, 114, 134))
+                tv.setTypeface(null, if (on) Typeface.BOLD else Typeface.NORMAL)
+            }
+            val w = (seg.width - pad * 2) / 2
+            val h = seg.height - pad * 2
+            if (w <= 0 || h <= 0) return
+            val lp = pill.layoutParams as FrameLayout.LayoutParams
+            lp.width = w
+            lp.height = h
+            lp.topMargin = pad
+            lp.leftMargin = pad
+            pill.layoutParams = lp
+            val target = if (selected == ModeStore.SHIZUKU) w.toFloat() else 0f
+            if (animate) {
+                pill.animate().translationX(target).setDuration(220L)
+                    .setInterpolator(DecelerateInterpolator()).start()
+            } else {
+                pill.translationX = target
             }
         }
-        seg.addView(cell("LSPosed · root", ModeStore.LSPOSED))
-        seg.addView(cell("Shizuku · 免 root", ModeStore.SHIZUKU))
-        card.addView(seg)
-        return card
+
+        select = { value, label, animate ->
+            if (ModeStore.mode(this@MainActivity) != value) {
+                ModeStore.setMode(this@MainActivity, value)
+                paint(value, animate)
+                Toast.makeText(this@MainActivity, "已切换为「$label」，正在重新检测…", Toast.LENGTH_SHORT).show()
+                // 先让滑块滑完，再重建界面做体检
+                uiHandler.postDelayed({ recreate() }, 240L)
+            }
+        }
+
+        seg.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            paint(ModeStore.mode(this@MainActivity), false)
+        }
+        outer.addView(seg, FrameLayout.LayoutParams(-1, -2))
+        return outer
     }
 
     private fun buildReadinessCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = rounded(Color.WHITE, 14)
+            background = null
         }
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         card.addView(rows)
@@ -552,7 +615,15 @@ class MainActivity : Activity() {
                 }
             }
         }.start()
-        return card
+        return glassFrame(card, 14)
+    }
+
+    /** 给内容套一层液态玻璃底板（Android 13+ 走 AGSL，低版本退半透明白）。 */
+    private fun glassFrame(content: View, radiusDp: Int, strength: Float = 0f): FrameLayout {
+        val frame = GlassFrame(this)
+        frame.attachBackdrop(radiusDp, strength)
+        frame.addView(content, FrameLayout.LayoutParams(-1, -2))
+        return frame
     }
 
     /** 打开本机安装的 Shizuku 系管理器（官方 / Stellar / 其它同协议衍生版）。 */
@@ -586,7 +657,7 @@ class MainActivity : Activity() {
         val card = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = rounded(Color.WHITE, 14)
+            background = null
         }
         val icon = TextView(this).apply {
             text = iconFor(task.kind)
@@ -612,7 +683,7 @@ class MainActivity : Activity() {
             setOnClickListener { requestSingleTask(task) }
         }
         card.addView(single, LinearLayout.LayoutParams(-2, -2))
-        return card
+        return glassFrame(card, 16)
     }
 
     /**
