@@ -152,7 +152,7 @@ class MainActivity : Activity() {
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(22), dp(20), dp(28))
+            setPadding(dp(16), dp(12), dp(16), dp(14))
         }
         scroll.addView(content, ViewGroup.LayoutParams(-1, -2))
 
@@ -160,24 +160,22 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val titleBlock = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titleBlock.addView(text(getString(R.string.app_name), 27, Color.rgb(30, 32, 48), true))
+        titleBlock.addView(text(getString(R.string.app_name), 24, Color.rgb(30, 32, 48), true))
         titleBlock.addView(text(todayText(), 13, Color.rgb(120, 124, 145), false).apply {
-            setPadding(0, dp(4), 0, 0)
+            setPadding(0, dp(2), 0, 0)
         })
         titleRow.addView(titleBlock, LinearLayout.LayoutParams(0, -2, 1f))
         content.addView(titleRow)
-        content.addView(space(18))
-
-        content.addView(space(14))
+        content.addView(space(10))
 
 
         taskList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(taskList)
-        content.addView(space(14))
+        content.addView(space(8))
 
         val permissionCard = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(15), dp(13), dp(15), dp(13))
+            setPadding(dp(13), dp(9), dp(13), dp(9))
             background = rounded(Color.WHITE, 14)
         }
         val permissionText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -203,13 +201,13 @@ class MainActivity : Activity() {
         }
         permissionCard.addView(permissionButton)
         content.addView(permissionCard, LinearLayout.LayoutParams(-1, -2))
-        content.addView(space(12))
+        content.addView(space(8))
 
         content.addView(buildModeCard(), LinearLayout.LayoutParams(-1, -2))
-        content.addView(space(12))
+        content.addView(space(8))
 
         content.addView(buildReadinessCard(), LinearLayout.LayoutParams(-1, -2))
-        content.addView(space(12))
+        content.addView(space(8))
 
         // 只保留「立即执行一次」整行按钮：原「执行时间」框与并排的「重置今日」都被判定为无用入口，已删除。
         val runNow = TextView(this).apply {
@@ -235,8 +233,8 @@ class MainActivity : Activity() {
                 openYuanbao(requestId)
             }
         }
-        content.addView(runNow, LinearLayout.LayoutParams(-1, dp(46)))
-        content.addView(space(18))
+        content.addView(runNow, LinearLayout.LayoutParams(-1, dp(44)))
+        content.addView(space(10))
         content.addView(buildChannelCard(), LinearLayout.LayoutParams(-1, -2))
         return scroll
     }
@@ -254,7 +252,7 @@ class MainActivity : Activity() {
     private fun buildChannelCard(): View {
         val card = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setPadding(dp(13), dp(9), dp(13), dp(9))
             background = rounded(Color.WHITE, 14)
             isClickable = true
             isFocusable = true
@@ -304,7 +302,7 @@ class MainActivity : Activity() {
         taskList.removeAllViews()
         DEFAULT_TASKS.forEachIndexed { index, task ->
             taskList.addView(taskCard(task), LinearLayout.LayoutParams(-1, -2).apply {
-                if (index > 0) topMargin = dp(9)
+                if (index > 0) topMargin = dp(6)
             })
         }
         if (::accessibilityStatusLabel.isInitialized) {
@@ -414,7 +412,7 @@ class MainActivity : Activity() {
     private fun buildModeCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setPadding(dp(3), dp(3), dp(3), dp(3))
             background = rounded(Color.rgb(241, 241, 247), 12)
         }
         val seg = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -423,7 +421,7 @@ class MainActivity : Activity() {
             text = label
             textSize = 12.5f
             gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, dp(10))
+            setPadding(0, dp(8), 0, dp(8))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             val on = current == value
             setTextColor(if (on) Color.rgb(101, 88, 245) else Color.rgb(137, 140, 158))
@@ -458,7 +456,7 @@ class MainActivity : Activity() {
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(6), 0, 0)
         }
         card.addView(actionRow)
         Thread {
@@ -478,7 +476,7 @@ class MainActivity : Activity() {
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
-                        setPadding(0, dp(4), 0, dp(4))
+                        setPadding(0, dp(1), 0, dp(1))
                     }
                     row.addView(text(if (item.ok) "✔" else "✘", 13, if (item.ok) Color.rgb(42, 148, 101) else Color.rgb(214, 69, 69), true))
                     row.addView(
@@ -587,7 +585,7 @@ class MainActivity : Activity() {
         val progress = store.progress(task)
         val card = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(13), dp(14), dp(13))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             background = rounded(Color.WHITE, 14)
         }
         val icon = TextView(this).apply {
@@ -597,7 +595,7 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(101, 88, 245))
             background = rounded(Color.rgb(241, 239, 255), 12)
         }
-        card.addView(icon, LinearLayout.LayoutParams(dp(42), dp(42)))
+        card.addView(icon, LinearLayout.LayoutParams(dp(36), dp(36)))
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, dp(8), 0)
