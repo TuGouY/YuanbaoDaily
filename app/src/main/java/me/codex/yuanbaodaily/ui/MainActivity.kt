@@ -49,9 +49,6 @@ import rikka.shizuku.Shizuku
 /** A small, dependency-free dashboard so the module can be opened directly. */
 class MainActivity : Activity() {
     private val uiHandler = Handler(Looper.getMainLooper())
-    private lateinit var progressLabel: TextView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var summaryLabel: TextView
     private lateinit var accessibilityStatusLabel: TextView
     private lateinit var taskList: LinearLayout
     private lateinit var store: TaskStore
@@ -171,33 +168,8 @@ class MainActivity : Activity() {
         content.addView(titleRow)
         content.addView(space(18))
 
-        val progressCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(17), dp(18), dp(17))
-            background = rounded(Color.rgb(101, 88, 245), 18)
-        }
-        val progressTop = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val progressTitle = text("今日任务进度", 14, Color.WHITE, true)
-        progressTop.addView(progressTitle, LinearLayout.LayoutParams(0, -2, 1f))
-        progressLabel = text("0 / 15", 22, Color.WHITE, true)
-        progressTop.addView(progressLabel)
-        progressCard.addView(progressTop)
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            progressDrawable = rounded(Color.WHITE, 99)
-        }
-        progressCard.addView(progressBar, LinearLayout.LayoutParams(-1, dp(7)).apply { topMargin = dp(15) })
-        summaryLabel = text("完成后会自动保留当天进度", 12, Color.argb(220, 255, 255, 255), false)
-        progressCard.addView(summaryLabel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        content.addView(progressCard, LinearLayout.LayoutParams(-1, -2))
-        content.addView(space(22))
+        content.addView(space(14))
 
-        val sectionRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        sectionRow.addView(text("今日任务", 18, Color.rgb(30, 32, 48), true), LinearLayout.LayoutParams(0, -2, 1f))
-        sectionRow.addView(text("每项 ${TaskRequirements.of(DailyTaskKind.ASK)} 次", 12, Color.rgb(137, 140, 158), false))
-        content.addView(sectionRow)
-        content.addView(space(10))
 
         taskList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(taskList)
@@ -266,11 +238,6 @@ class MainActivity : Activity() {
         content.addView(runNow, LinearLayout.LayoutParams(-1, dp(46)))
         content.addView(space(18))
         content.addView(buildChannelCard(), LinearLayout.LayoutParams(-1, -2))
-        // 页面最底部的说明：版本约束提示，放在频道卡下方作为收尾。
-        content.addView(text("模块仅在腾讯元宝主进程和指定版本中运行", 11, Color.rgb(156, 159, 174), false).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, 0)
-        })
         return scroll
     }
 
@@ -334,11 +301,6 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         if (!::taskList.isInitialized) return
-        val completed = DEFAULT_TASKS.sumOf { store.progress(it).completed }
-        val required = TaskRequirements.total()
-        progressLabel.text = String.format(Locale.ROOT, "%d / %d", completed, required)
-        progressBar.progress = if (required == 0) 0 else completed * 100 / required
-        summaryLabel.text = if (completed >= required) "今日任务已全部完成" else "还剩 ${required - completed} 次，模块会自动继续执行"
         taskList.removeAllViews()
         DEFAULT_TASKS.forEachIndexed { index, task ->
             taskList.addView(taskCard(task), LinearLayout.LayoutParams(-1, -2).apply {
@@ -641,18 +603,7 @@ class MainActivity : Activity() {
             setPadding(dp(12), 0, dp(8), 0)
         }
         body.addView(text(task.kind.title, 15, Color.rgb(45, 48, 68), true))
-        body.addView(text("今日 ${progress.completed}/${TaskRequirements.of(task.kind)} 次", 12, Color.rgb(137, 140, 158), false).apply {
-            setPadding(0, dp(4), 0, 0)
-        })
         card.addView(body, LinearLayout.LayoutParams(0, -2, 1f))
-        val status = TextView(this).apply {
-            text = if (progress.done) "已完成" else "进行中"
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setTextColor(if (progress.done) Color.rgb(42, 148, 101) else Color.rgb(101, 88, 245))
-            setPadding(dp(9), dp(6), dp(9), dp(6))
-            background = rounded(if (progress.done) Color.rgb(230, 248, 239) else Color.rgb(241, 239, 255), 9)
-        }
         val single = TextView(this).apply {
             text = "单独执行"
             textSize = 11f
@@ -662,8 +613,7 @@ class MainActivity : Activity() {
             background = rounded(Color.rgb(241, 239, 255), 9)
             setOnClickListener { requestSingleTask(task) }
         }
-        card.addView(status)
-        card.addView(single, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+        card.addView(single, LinearLayout.LayoutParams(-2, -2))
         return card
     }
 
@@ -720,7 +670,7 @@ class MainActivity : Activity() {
         DailyTaskKind.TEMPLATE -> "同"
     }
 
-    private fun todayText(): String = SimpleDateFormat("yyyy年M月d日 · 每日任务", Locale.CHINA).format(Date())
+    private fun todayText(): String = SimpleDateFormat("yyyy年M月d日", Locale.CHINA).format(Date())
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
