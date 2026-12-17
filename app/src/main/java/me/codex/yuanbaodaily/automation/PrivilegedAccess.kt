@@ -34,9 +34,31 @@ internal object PrivilegedAccess {
         "roro.stellar.manager",
     )
 
-    /** 返回本机安装的 Shizuku 系管理器包名；都没装返回 null。 */
-    fun shizukuManagerPackage(context: Context): String? = SHIZUKU_PACKAGES.firstOrNull { pkg ->
-        runCatching { context.packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+    /** 管理器用来请求授权的 action（官方与 Stellar 两套，其它衍生版沿用其中之一）。 */
+    private val REQUEST_PERMISSION_ACTIONS = listOf(
+        "moe.shizuku.privileged.api.intent.action.REQUEST_PERMISSION",
+        "roro.stellar.manager.intent.action.REQUEST_PERMISSION",
+    )
+
+    /**
+     * 返回本机安装的 Shizuku 系管理器包名；都没有返回 null。
+     *
+     * 分两步：先查已知包名；再按"能响应 REQUEST_PERMISSION"动态找 ——
+     * 这样新出现的同协议衍生版（换了包名）也能被认出来，不用每出一个就改代码。
+     */
+    fun shizukuManagerPackage(context: Context): String? {
+        SHIZUKU_PACKAGES.firstOrNull { pkg ->
+            runCatching { context.packageManager.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+        }?.let { return it }
+        val pm = context.packageManager
+        for (action in REQUEST_PERMISSION_ACTIONS) {
+            val found = runCatching {
+                pm.queryIntentActivities(android.content.Intent(action), 0)
+            }.getOrDefault(emptyList())
+            val pkg = found.firstOrNull()?.activityInfo?.packageName
+            if (!pkg.isNullOrEmpty()) return pkg
+        }
+        return null
     }
 
     /** 一次通道探测的完整快照，供日志与界面共用。 */
@@ -88,6 +110,9 @@ internal object PrivilegedAccess {
         shizukuManagerPackage(context) != null ||
             runCatching { Shizuku.pingBinder() }.getOrDefault(false)
 
+    /** 当前 binder 是否活着（协议层，不依赖管理器包名）。 */
+    fun isBinderAlive(): Boolean = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+
     /** Shizuku 在跑、但本应用还没授权时返回 true —— 界面据此显示"授权 Shizuku"按钮。 */
     fun canRequestShizuku(context: Context): Boolean {
         val status = status(context)
@@ -101,7 +126,8 @@ internal object PrivilegedAccess {
      * 那个列表只列"请求过权限"的包。用户报告"授权里没有这个软件"就是漏了这一步。
      */
     fun requestShizukuPermission(): Boolean = runCatching {
-        if (!runCatching { Shizuku.pingBinder() }.getOrDefault(false)) return false
+        // 没有 binder 时 requestPermission 也可能"正常返回"却什么都不会发生 —— 先确认活着。
+        if (!isBinderAlive()) return false
         Shizuku.requestPermission(REQUEST_CODE)
         true
     }.getOrDefault(false)

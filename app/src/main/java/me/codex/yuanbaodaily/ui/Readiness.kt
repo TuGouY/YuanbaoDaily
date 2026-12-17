@@ -53,11 +53,11 @@ object Readiness {
             val hint = when {
                 shizukuOk -> "已就绪"
                 status == null || !status.shizukuInstalled ->
-                    "未安装 Shizuku。请先安装并启动 Shizuku（或同协议衍生版）。"
+                    "未检测到 Shizuku 系管理器。请安装并启动 Shizuku 或同协议衍生版（Stellar、Shizuku+ 等）。"
                 !status.shizukuAlive ->
-                    "Shizuku 未运行。点下方「打开 Shizuku」把它启动起来。"
+                    "Shizuku 未运行（或服务刚启动还没连上）。点下方「打开管理器」启动它；已启动的话稍等几秒会自动刷新。"
                 else ->
-                    "Shizuku 已运行，但还没授权本应用。点下方「请求 Shizuku 授权」并在弹窗里点允许。"
+                    "Shizuku 已运行，但还没授权本应用。点下方「请求 Shizuku 授权」并在弹窗里点允许；没弹窗就在管理器里手动允许本应用。"
             }
             listOf(
                 Item(

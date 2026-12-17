@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -108,6 +109,12 @@ class MainActivity : Activity() {
             // LSPosed 形态用不到 Shizuku（它本来就有 su），所以只在免 root 版注册。
             runCatching { Shizuku.addRequestPermissionResultListener(shizukuPermissionListener) }
                 .onFailure { Log.w("ui: 注册 Shizuku 回调失败：${it.message}") }
+            // binder 可能比本进程晚到（重启后先开了本应用再开 Shizuku）；
+            // 监听到/断开时重建一次界面，免得一直停在"未运行"。
+            runCatching {
+                Shizuku.addBinderReceivedListener { uiHandler.postDelayed(binderRefreshRunnable, 300L) }
+                Shizuku.addBinderDeadListener { uiHandler.postDelayed(binderRefreshRunnable, 300L) }
+            }
         }
         refresh()
         // 打开模块界面 = 用户手动把模块"叫醒"了一次，这是最自然的一次修复机会：
@@ -555,9 +562,31 @@ class MainActivity : Activity() {
                                         val ok = PrivilegedAccess.requestShizukuPermission()
                                         Toast.makeText(
                                             this@MainActivity,
-                                            if (ok) "已发出请求，请在弹窗里点「允许」" else "请求失败，请先打开 Shizuku",
+                                            if (ok) "已发出请求，请在弹窗里点「允许」" else "Shizuku 服务未连接，请先打开管理器",
                                             Toast.LENGTH_LONG,
                                         ).show()
+                                        if (ok) {
+                                            // 有些系统/衍生版不会弹授权框，或弹了被拦。
+                                            // 2.5 秒后仍没授权 → 给一个不依赖系统弹窗的手动指引。
+                                            uiHandler.postDelayed({
+                                                val st = runCatching { PrivilegedAccess.status(this@MainActivity) }.getOrNull()
+                                                if (st == null || st.shizukuGranted) return@postDelayed
+                                                AlertDialog.Builder(this@MainActivity)
+                                                    .setTitle("没看到授权弹窗？")
+                                                    .setMessage(
+                                                        "可能是系统拦截了\"打开其他应用\"，或者当前用的 Shizuku 衍生版需要手动允许。\n\n" +
+                                                            "① 打开 Shizuku / Stellar 等管理器\n" +
+                                                            "② 在「已授权应用」里找到「元宝每日任务」并允许\n" +
+                                                            "③ 回到本页会自动刷新\n\n" +
+                                                            "若列表里没有本应用：到 设置 → 应用管理 → 元宝每日任务 里打开「关联启动 / 后台弹出界面」，再回来点一次「请求 Shizuku 授权」。",
+                                                    )
+                                                    .setPositiveButton("打开管理器") { _, _ ->
+                                                        openShizukuManager()
+                                                    }
+                                                    .setNegativeButton("知道了", null)
+                                                    .show()
+                                            }, 2_500L)
+                                        }
                                     }
                                 },
                             )
@@ -566,23 +595,11 @@ class MainActivity : Activity() {
                         st.shizukuInstalled && !st.shizukuAlive -> {
                             actionRow.removeAllViews()
                             actionRow.addView(
-                                text("打开 Shizuku", 13, Color.WHITE, false).apply {
+                                text("打开管理器", 13, Color.WHITE, false).apply {
                                     gravity = Gravity.CENTER
                                     setPadding(dp(14), dp(9), dp(14), dp(9))
                                     background = rounded(Color.rgb(101, 88, 245), 10)
-                                    setOnClickListener {
-                                        runCatching {
-                                            val manager = PrivilegedAccess.shizukuManagerPackage(this@MainActivity)
-                                                ?: "moe.shizuku.privileged.api"
-                                            val i = packageManager.getLaunchIntentForPackage(manager)
-                                            if (i != null) {
-                                                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                startActivity(i)
-                                            } else {
-                                                Toast.makeText(this@MainActivity, "没找到 Shizuku，请先安装", Toast.LENGTH_LONG).show()
-                                            }
-                                        }
-                                    }
+                                    setOnClickListener { openShizukuManager() }
                                 },
                             )
                             actionRow.addView(space(8))
@@ -593,6 +610,22 @@ class MainActivity : Activity() {
         }.start()
         return card
     }
+
+    /** 打开本机安装的 Shizuku 系管理器（官方 / Stellar / 其它同协议衍生版）。 */
+    private fun openShizukuManager() {
+        runCatching {
+            val manager = PrivilegedAccess.shizukuManagerPackage(this)
+            val i = manager?.let { packageManager.getLaunchIntentForPackage(it) }
+            if (i != null) {
+                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(i)
+            } else {
+                Toast.makeText(this, "没找到 Shizuku 系管理器，请先安装", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private val binderRefreshRunnable = Runnable { runCatching { if (!isFinishing) recreate() } }
 
     /** 条件不满足就拦下来，并告诉用户缺什么。 */
     private fun readinessBlocker(): Readiness.Blocker? =
