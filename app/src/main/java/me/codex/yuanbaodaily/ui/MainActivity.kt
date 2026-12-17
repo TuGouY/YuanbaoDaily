@@ -19,12 +19,10 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CompoundButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import me.codex.yuanbaodaily.BuildConfig
@@ -56,7 +54,6 @@ class MainActivity : Activity() {
     private lateinit var summaryLabel: TextView
     private lateinit var accessibilityStatusLabel: TextView
     private lateinit var taskList: LinearLayout
-    private lateinit var enabledSwitch: Switch
     private lateinit var store: TaskStore
 
     /** 免 root 版专属：特权通道（Shizuku / adb 授权）状态行。 */
@@ -97,6 +94,9 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.rgb(247, 248, 252)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         ModeStore.init(this)
+        // 开关删掉后没有地方再关它；把历史遗留的 enabled=false 抬回 true，
+        // 否则 runner 那道的 enabled 闸门会一直挡着。
+        config().edit().putBoolean("enabled", true).apply()
         TaskRequirements.load(this)
         store = TaskStore(this)
         setContentView(buildScreen())
@@ -168,21 +168,6 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, 0)
         })
         titleRow.addView(titleBlock, LinearLayout.LayoutParams(0, -2, 1f))
-        enabledSwitch = Switch(this).apply {
-            text = "启用自动化"
-            textSize = 13f
-            setTextColor(Color.rgb(82, 86, 108))
-            isChecked = config().getBoolean("enabled", true)
-            setOnCheckedChangeListener { _: CompoundButton, checked: Boolean ->
-                config().edit().putBoolean("enabled", checked).apply()
-                Toast.makeText(
-                    this@MainActivity,
-                    if (checked) "已启用（只在你点执行时运行）" else "已暂停",
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-        titleRow.addView(enabledSwitch, LinearLayout.LayoutParams(-2, -2))
         content.addView(titleRow)
         content.addView(space(18))
 
@@ -354,7 +339,6 @@ class MainActivity : Activity() {
         progressLabel.text = String.format(Locale.ROOT, "%d / %d", completed, required)
         progressBar.progress = if (required == 0) 0 else completed * 100 / required
         summaryLabel.text = if (completed >= required) "今日任务已全部完成" else "还剩 ${required - completed} 次，模块会自动继续执行"
-        if (::enabledSwitch.isInitialized) enabledSwitch.isChecked = config().getBoolean("enabled", true)
         taskList.removeAllViews()
         DEFAULT_TASKS.forEachIndexed { index, task ->
             taskList.addView(taskCard(task), LinearLayout.LayoutParams(-1, -2).apply {
