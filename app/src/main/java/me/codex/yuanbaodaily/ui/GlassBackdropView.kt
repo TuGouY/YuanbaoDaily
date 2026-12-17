@@ -109,7 +109,7 @@ class GlassBackdropView @JvmOverloads constructor(
         fillPaint.shader = null
 
         // ---------- 3. 7 条伪模糊光带 ----------
-        val blurAlpha = 0.12f + 0.06f * s
+        val blurAlpha = 0.05f + 0.03f * s
         for (i in 0 until 7) {
             val t = i / 6f
             val y = h * t
@@ -118,28 +118,6 @@ class GlassBackdropView @JvmOverloads constructor(
             bandPaint.color = Color.argb((a * 255).toInt().coerceIn(0, 255), 255, 255, 255)
             val br = r * 0.55f
             canvas.drawRoundRect(10f * den, y - bh * 0.5f, w - 10f * den, y + bh * 0.5f, br, br, bandPaint)
-        }
-
-        // ---------- 4. 流动折射线（9 条贝塞尔，越靠边越明显）----------
-        val refractionAlpha = 0.12f + 0.06f * s
-        val lines = 9
-        for (i in 0 until lines) {
-            val k = i / (lines - 1f)
-            val y = h * (0.14f + 0.72f * k)
-            val ph = phase * 1.2f + k * 5.1f
-            val amp = (7f + 5f * sin(ph * 0.7f)) * den
-            val edge = abs(k - 0.5f) * 2f
-            val a = refractionAlpha * (0.25f + edge * 0.75f)
-            linePaint.color = Color.argb((a * 255).toInt().coerceIn(0, 255), 255, 255, 255)
-            linePaint.strokeWidth = (1.1f + edge * 1.2f) * den
-            linePath.reset()
-            linePath.moveTo(w * 0.08f, y)
-            linePath.cubicTo(
-                w * 0.35f, y + sin(ph).toFloat() * amp,
-                w * 0.62f, y + cos(ph * 0.8f) * amp,
-                w * 0.92f, y + sin(ph + 1.7f) * amp,
-            )
-            canvas.drawPath(linePath, linePaint)
         }
 
         // ---------- 5. 颗粒噪点 ----------
