@@ -146,7 +146,7 @@ class KeepAliveService : Service() {
          * 那种情况下放弃保活是对的，但绝不能因此让任务流程崩掉。
          */
         fun ensureStarted(context: Context, text: String? = null): Boolean {
-            if (!BuildConfig.STANDALONE) return false
+            if (me.codex.yuanbaodaily.config.ModeStore.isLsposed(context)) return false
             val app = context.applicationContext
             return runCatching {
                 val intent = Intent(app, KeepAliveService::class.java).apply {
@@ -168,7 +168,7 @@ class KeepAliveService : Service() {
 
         /** 只更新通知文案，不重启服务。 */
         fun update(context: Context, text: String) {
-            if (!BuildConfig.STANDALONE) return
+            if (me.codex.yuanbaodaily.config.ModeStore.isLsposed(context)) return
             runCatching {
                 val app = context.applicationContext
                 app.startService(

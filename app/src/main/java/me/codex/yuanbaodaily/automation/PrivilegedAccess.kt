@@ -81,6 +81,18 @@ internal object PrivilegedAccess {
     }
 
     /**
+     * 主动向 Shizuku 申请授权。
+     *
+     * **不调用它，本应用永远不会出现在 Shizuku 的「已授权应用」列表里** ——
+     * 那个列表只列"请求过权限"的包。用户报告"授权里没有这个软件"就是漏了这一步。
+     */
+    fun requestShizukuPermission(): Boolean = runCatching {
+        if (!runCatching { Shizuku.pingBinder() }.getOrDefault(false)) return false
+        Shizuku.requestPermission(REQUEST_CODE)
+        true
+    }.getOrDefault(false)
+
+    /**
      * 写一个 `Settings.Secure` 项。
      *
      * @return true 表示写入命令确实成功了（Shizuku 通道会核对退出码）。

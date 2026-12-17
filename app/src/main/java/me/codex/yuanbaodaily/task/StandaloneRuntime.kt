@@ -48,7 +48,7 @@ internal object StandaloneRuntime {
      * 幂等，可以从无障碍服务、闹钟、界面三处随便调。
      */
     fun ensureStarted(context: Context): DailyTaskRunner? {
-        if (!me.codex.yuanbaodaily.BuildConfig.STANDALONE) return null
+        if (me.codex.yuanbaodaily.config.ModeStore.isLsposed(context)) return null
         runner?.let { return it }
         // 完整性闸门（免 root 版的启动点）：重签过的包不给调度器，也不起保活服务。
         // 返回 null 让调用方按"运行时不可用"处理，避免在半信任的进程里继续跑自动化。

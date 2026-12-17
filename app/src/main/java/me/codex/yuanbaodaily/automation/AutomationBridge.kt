@@ -974,7 +974,7 @@ internal object AutomationBridge {
         // 免 root 版：调用方和被调方**在同一个进程**里，没有任何跨进程理由。
         // 直接同步分发，省掉 provider / binder 两跳，也就没有"包可见性"这一层风险
         // （免 root 版没有注入宿主，provider 那条路本来也走不通）。
-        if (BuildConfig.STANDALONE && context.packageName == BuildConfig.APPLICATION_ID) {
+        if (!me.codex.yuanbaodaily.config.ModeStore.isLsposed(context) && context.packageName == BuildConfig.APPLICATION_ID) {
             val direct = runCatching {
                 AutomationCommandDispatcher.dispatch(context.applicationContext, method, extras)
             }.onFailure { Log.e("direct dispatch failed method=$method", it) }.getOrNull()

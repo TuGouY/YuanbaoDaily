@@ -147,7 +147,7 @@ internal class YuanbaoTaskAdapter(
         val first = readScreenText(logSample = false)
         if (!looksLikeWelfareCenter(first)) return emptyMap()
         // root 版：直接用 WebView 的 innerText 一次读全（不用滚 6 屏）。
-        val jsText = if (BuildConfig.ROOT_MODE) webInnerText() else null
+        val jsText = if (me.codex.yuanbaodaily.config.ModeStore.isLsposed(context)) webInnerText() else null
         val fullText = if (jsText != null && jsText.length > first.length) {
             Log.d("progress: 用 JS innerText 读全页 ${first.length}→${jsText.length} 字")
             jsText
@@ -310,7 +310,7 @@ internal class YuanbaoTaskAdapter(
         // 输入框，`fillText` 的每条通道都会落空 —— 日志里 ask 连续 3 次都是
         // `prompt: no text channel accepted`（activity 已经报首页，但输入框还没渲染），
         // 于是这一项 4 次重试全白跑。等页面真正离开福利中心，比在填字里盲目重试有效。
-        if (BuildConfig.STANDALONE && looksLikeWelfareCenter(readScreenText(logSample = false))) {
+        if (!me.codex.yuanbaodaily.config.ModeStore.isLsposed(context) && looksLikeWelfareCenter(readScreenText(logSample = false))) {
             val left = awaitCondition(WELFARE_LEAVE_WAIT_MS) {
                 !looksLikeWelfareCenter(readScreenText(logSample = false))
             }
@@ -780,6 +780,9 @@ internal class YuanbaoTaskAdapter(
         return recovered
     }
 
+    /** 把元宝拉回前台（签到补领前用：模块界面在前台时读到的不是福利中心）。 */
+    fun bringHostForeground(reason: String): Boolean = ensureHostForeground(reason)
+
     /**
      * 福利中心「每日问元宝得积分」那张卡还有没有「去提问」。
      *
@@ -913,7 +916,7 @@ internal class YuanbaoTaskAdapter(
      */
     /** 被通知打断后把元宝拉回前台：两种风味路径不同，这里统一。 */
     private fun recoverHostFromInterruption(source: String) {
-        if (BuildConfig.STANDALONE) {
+        if (!me.codex.yuanbaodaily.config.ModeStore.isLsposed(context)) {
             ensureHostForeground(source)
         } else {
             runCatching { launchHostPackage() }
@@ -1311,7 +1314,7 @@ internal class YuanbaoTaskAdapter(
      * root 版直接返回 true，行为一个字不变。
      */
     private fun ensureHostForeground(source: String): Boolean {
-        if (!BuildConfig.STANDALONE) return true
+        if (me.codex.yuanbaodaily.config.ModeStore.isLsposed(context)) return true
         // **必须用 isHostForeground()，不能用 hostWindowVisible()。**
         //
         // 两者差一个层次：前者看"活动窗口是不是元宝"，后者只看"窗口列表里有没有元宝"。

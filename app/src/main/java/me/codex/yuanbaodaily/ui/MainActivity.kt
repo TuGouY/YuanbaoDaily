@@ -28,6 +28,7 @@ import android.widget.TextView
 import android.widget.Toast
 import me.codex.yuanbaodaily.BuildConfig
 import me.codex.yuanbaodaily.R
+import me.codex.yuanbaodaily.config.ModeStore
 import me.codex.yuanbaodaily.automation.AccessibilityRepair
 import me.codex.yuanbaodaily.automation.AutomationAccessibilityService
 import me.codex.yuanbaodaily.automation.AutomationHostLink
@@ -74,6 +75,11 @@ class MainActivity : Activity() {
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode == PrivilegedAccess.REQUEST_CODE) {
                 Log.w("ui: Shizuku 授权结果 requestCode=$requestCode grantResult=$grantResult")
+                // 授权回来必须重建体检卡片：只切回前台不会重新走 onCreate，
+                // 用户会看到"刚点了允许，这里还是 ✘"。
+                if (grantResult == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    runOnUiThread { recreate() }
+                }
             }
         }
 
@@ -89,6 +95,7 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.rgb(247, 248, 252)
         window.navigationBarColor = Color.rgb(247, 248, 252)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        ModeStore.init(this)
         TaskRequirements.load(this)
         store = TaskStore(this)
         setContentView(buildScreen())
@@ -97,8 +104,8 @@ class MainActivity : Activity() {
         if (IntegrityGuard.verdict(this) == IntegrityGuard.Verdict.TAMPERED) {
             Toast.makeText(this, "签名校验失败：当前安装包不是官方版本，自动化已停止", Toast.LENGTH_LONG).show()
         }
-        if (!BuildConfig.ROOT_MODE) {
-            // root 版用不到 Shizuku（它本来就有 su），所以只在免 root 版注册。
+        if (!ModeStore.isLsposed(this)) {
+            // LSPosed 形态用不到 Shizuku（它本来就有 su），所以只在免 root 版注册。
             runCatching { Shizuku.addRequestPermissionResultListener(shizukuPermissionListener) }
                 .onFailure { Log.w("ui: 注册 Shizuku 回调失败：${it.message}") }
         }
@@ -233,8 +240,9 @@ class MainActivity : Activity() {
         permissionCard.addView(permissionButton)
         content.addView(permissionCard, LinearLayout.LayoutParams(-1, -2))
         content.addView(space(12))
-        if (!BuildConfig.ROOT_MODE) {
-        }
+
+        content.addView(buildModeCard(), LinearLayout.LayoutParams(-1, -2))
+        content.addView(space(12))
 
         content.addView(buildReadinessCard(), LinearLayout.LayoutParams(-1, -2))
         content.addView(space(12))
@@ -357,7 +365,7 @@ class MainActivity : Activity() {
                 // A cloned ("双开") module lives in another Android user. That
                 // user's system normally never binds accessibility services, and
                 // the switch may not even show there, so say what to do instead.
-                userId != 0 -> if (BuildConfig.ROOT_MODE) {
+                userId != 0 -> if (ModeStore.isLsposed(this)) {
                     "分身空间(user=$userId)不绑定无障碍 · 请用 Root 通道"
                 } else {
                     "分身空间(user=$userId)不绑定无障碍 · 请在主空间使用"
@@ -449,6 +457,41 @@ class MainActivity : Activity() {
      * 不满足时**不允许跳元宝** —— 进去也只会乱滑，用户还以为是 bug。
      * 检测放在后台线程，ping 宿主可能要一两秒，别卡住界面。
      */
+    /** 运行方式：LSPosed / Shizuku 二选一的分段开关（方案 A）。 */
+    private fun buildModeCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = rounded(Color.rgb(241, 241, 247), 12)
+        }
+        val seg = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val current = ModeStore.mode(this)
+        fun cell(label: String, value: String) = TextView(this).apply {
+            text = label
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            val on = current == value
+            setTextColor(if (on) Color.rgb(101, 88, 245) else Color.rgb(137, 140, 158))
+            background = if (on) rounded(Color.WHITE, 9) else null
+            setOnClickListener {
+                if (ModeStore.mode(this@MainActivity) == value) return@setOnClickListener
+                ModeStore.setMode(this@MainActivity, value)
+                Toast.makeText(
+                    this@MainActivity,
+                    "已切换为「$label」，正在重新检测…",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                recreate()
+            }
+        }
+        seg.addView(cell("LSPosed · root", ModeStore.LSPOSED))
+        seg.addView(cell("Shizuku · 免 root", ModeStore.SHIZUKU))
+        card.addView(seg)
+        return card
+    }
+
     private fun buildReadinessCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -457,8 +500,14 @@ class MainActivity : Activity() {
         }
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         card.addView(rows)
-        val status = text("检测中…", 12, Color.rgb(137, 140, 158), false)
+        val status = text("检测中…", 12, Color.rgb(137, 140, 150), false)
         card.addView(status)
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        card.addView(actionRow)
         Thread {
             // 冷启动时无障碍往往还没绑上（服务连上来要 1~3 秒），
             // 一次判死会把"已开启"显示成 ✘。这里重试几次，最多等 4 秒。
@@ -489,6 +538,57 @@ class MainActivity : Activity() {
                 status.setTextColor(
                     if (blocker == null) Color.rgb(42, 148, 101) else Color.rgb(214, 69, 69),
                 )
+                // Shizuku 模式下：Shizuku 在跑但没授权时，必须由本应用主动 requestPermission，
+                // 否则不会出现在 Shizuku 的已授权列表里（用户以为"列表里没有这个软件"）。
+                if (!ModeStore.isLsposed(this)) {
+                    val st = runCatching { PrivilegedAccess.status(this) }.getOrNull()
+                    when {
+                        st == null -> Unit
+                        st.shizukuAlive && !st.shizukuGranted -> {
+                            actionRow.removeAllViews()
+                            actionRow.addView(
+                                text("请求 Shizuku 授权", 13, Color.WHITE, false).apply {
+                                    gravity = Gravity.CENTER
+                                    setPadding(dp(14), dp(9), dp(14), dp(9))
+                                    background = rounded(Color.rgb(101, 88, 245), 10)
+                                    setOnClickListener {
+                                        val ok = PrivilegedAccess.requestShizukuPermission()
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            if (ok) "已发出请求，请在弹窗里点「允许」" else "请求失败，请先打开 Shizuku",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                                },
+                            )
+                            actionRow.addView(space(8))
+                        }
+                        st.shizukuInstalled && !st.shizukuAlive -> {
+                            actionRow.removeAllViews()
+                            actionRow.addView(
+                                text("打开 Shizuku", 13, Color.WHITE, false).apply {
+                                    gravity = Gravity.CENTER
+                                    setPadding(dp(14), dp(9), dp(14), dp(9))
+                                    background = rounded(Color.rgb(101, 88, 245), 10)
+                                    setOnClickListener {
+                                        runCatching {
+                                            val i = packageManager.getLaunchIntentForPackage(
+                                                "moe.shizuku.privileged.api",
+                                            )
+                                            if (i != null) {
+                                                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                startActivity(i)
+                                            } else {
+                                                Toast.makeText(this@MainActivity, "没找到 Shizuku，请先安装", Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    }
+                                },
+                            )
+                            actionRow.addView(space(8))
+                        }
+                    }
+                }
             }
         }.start()
         return card

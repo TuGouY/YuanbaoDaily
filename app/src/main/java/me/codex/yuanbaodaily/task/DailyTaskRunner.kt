@@ -287,6 +287,9 @@ internal class DailyTaskRunner(
                 // **五项做完不等于签到分领到了**（2026-12-14 反馈）：
                 // 「每日问元宝得积分」那张卡要单独点「去提问」问一句才算签到，
                 // 第 N 天的 6000 分一直保持绿色。这里补一次。
+                // 模块界面在前台时，读到的根本不是福利中心（底部没有「我们」），
+                // 会误判成"签到已领"。先把元宝拉回前台再导航。
+                adapter.bringHostForeground("streak-check")
                 openWelfareAndSync("streak-check")
                 if (adapter.hasUnclaimedAskStreak()) {
                     Log.d("daily pass: 问元宝签到未领 -> 补跑一次 ASK")
@@ -410,7 +413,8 @@ internal class DailyTaskRunner(
         }
 
         // 模块自己放在最后：免 root 版的调度器就在这个进程里，停掉即收工。
-        if (BuildConfig.STANDALONE) {
+        val standalone = !me.codex.yuanbaodaily.config.ModeStore.isLsposed(context)
+        if (standalone) {
             SystemClock.sleep(600L)
             val selfStopped = forceStopPackage(context.packageName)
             if (!selfStopped) {
@@ -422,7 +426,7 @@ internal class DailyTaskRunner(
         }
         Log.d(
             "close: 今日全部完成 → 已回桌面并结束后台（元宝 force-stop=$hostStopped" +
-                "${if (BuildConfig.STANDALONE) "，模块已收" else ""}）",
+                "${if (standalone) "，模块已收" else ""}）",
         )
     }
 

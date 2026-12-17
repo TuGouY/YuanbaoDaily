@@ -26,11 +26,8 @@ object Readiness {
     data class Blocker(val title: String, val message: String)
 
     fun items(context: Context, allowLaunch: Boolean = false): List<Item> {
-        val accessibilityOn = runCatching { AutomationAccessibilityService.isConnected() }
-            .getOrDefault(false)
-        return if (BuildConfig.ROOT_MODE) {
-            // 宿主没在跑时 ping 必然失败，但那不代表没激活。
-            // 先拉一次元宝、等它把模块加载起来，再 ping —— 这才是"LSPosed 有没有生效"的真判据。
+        val lsposed = me.codex.yuanbaodaily.config.ModeStore.isLsposed(context)
+        return if (lsposed) {
             var injected = runCatching { AutomationBridge.ping(context) }.getOrDefault(false)
             if (!injected && allowLaunch) {
                 runCatching {
@@ -48,26 +45,25 @@ object Readiness {
                     ok = injected,
                     hint = "未检测到注入。请确认 LSPosed 中已启用本模块，并勾选「元宝」作用域，然后重启元宝。",
                 ),
-                Item(
-                    title = "无障碍服务",
-                    ok = accessibilityOn,
-                    hint = "未连接。请到 系统设置 → 无障碍 → 已下载的应用 中打开「元宝助手」。",
-                ),
             )
         } else {
             val status = runCatching { PrivilegedAccess.status(context) }
                 .getOrNull()
             val shizukuOk = status != null && status.channel != PrivilegedPolicy.Channel.NONE
+            val hint = when {
+                shizukuOk -> "已就绪"
+                status == null || !status.shizukuInstalled ->
+                    "未安装 Shizuku。请先安装并启动 Shizuku（或同协议衍生版）。"
+                !status.shizukuAlive ->
+                    "Shizuku 未运行。点下方「打开 Shizuku」把它启动起来。"
+                else ->
+                    "Shizuku 已运行，但还没授权本应用。点下方「请求 Shizuku 授权」并在弹窗里点允许。"
+            }
             listOf(
                 Item(
                     title = "Shizuku",
                     ok = shizukuOk,
-                    hint = "未激活。请先打开 Shizuku 并保持运行，再在本模块里授权。",
-                ),
-                Item(
-                    title = "无障碍服务",
-                    ok = accessibilityOn,
-                    hint = "未连接。请到 系统设置 → 无障碍 → 已下载的应用 中打开本模块的无障碍服务。",
+                    hint = hint,
                 ),
             )
         }

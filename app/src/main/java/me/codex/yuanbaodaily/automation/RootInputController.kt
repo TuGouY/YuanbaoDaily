@@ -9,7 +9,7 @@ internal object RootInputController {
         // 免 root 版直接短路：这台机器上没有 su，真去 `ProcessBuilder("su", ...)`
         // 会 fork 一个永远不会被授予权限的进程，然后等满超时（实测 8 秒）才返回，
         // 表现为"任务卡住不动"。这里在**编译期**就把它关掉，一次 syscall 都不发。
-        if (!BuildConfig.ROOT_MODE) {
+        if (!me.codex.yuanbaodaily.config.ModeStore.isLsposedCached()) {
             return result(false).apply { putString("reason", "免root版：不做 su 调用") }
         }
         val action = input.getString("action").orEmpty()
