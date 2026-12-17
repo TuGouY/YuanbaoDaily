@@ -47,7 +47,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Unit tests
-        run: ./gradlew testXposedDebugUnitTest testLiteDebugUnitTest --stacktrace
+        run: ./gradlew testDebugUnitTest --stacktrace
 
       # 固定签名：把仓库 Secrets 里的 keystore 还原成 app/release.jks。
       # 没有配置 secret 时跳过，构建会退回 debug 签名（每次证书都会变，仅用于预览）。
@@ -67,13 +67,12 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-        run: ./gradlew assembleXposedRelease assembleLiteRelease --stacktrace
+        run: ./gradlew assembleRelease --stacktrace
 
       - name: Rename artifacts
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/xposed/release/app-xposed-release.apk  dist/YuanbaoDaily-root.apk
-          cp app/build/outputs/apk/lite/release/app-lite-release.apk      dist/YuanbaoDaily-noroot.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/YuanbaoDaily.apk
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
