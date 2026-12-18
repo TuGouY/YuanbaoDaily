@@ -390,7 +390,19 @@ class MainActivity : Activity() {
         return enabled.split(':').any { it.equals(component, ignoreCase = true) }
     }
 
-    private fun openYuanbao(requestId: Long) {
+    /**
+     * 拉起元宝并发送运行请求。
+     *
+     * [onlyTask] 非空 = 只执行这一项（模块界面「单独执行」）；空 = 日常全流程。
+     * **两条入口必须走同一套流程**：写偏好、arm 标记、拉起宿主、延时重发。
+     * 之前「单独执行」只发了一条广播、不拉起元宝 —— 宿主已经被收工时请求直接落空。
+     */
+    private fun openYuanbao(
+        requestId: Long,
+        onlyTask: DailyTaskKind? = null,
+        sourceTag: String = "ui",
+        toastText: String = "已发送执行请求，正在打开元宝",
+    ) {
         val launchIntent = packageManager.getLaunchIntentForPackage(TARGET_PACKAGE)
         if (launchIntent == null) {
             Toast.makeText(this, "未找到元宝 App，请先安装或确认包名", Toast.LENGTH_LONG).show()
@@ -410,32 +422,48 @@ class MainActivity : Activity() {
         launchIntent.putExtra(RunRequest.EXTRA_REQUEST_ID, requestId)
         launchIntent.putExtra(RunRequest.EXTRA_ENABLED, true)
         launchIntent.putExtra(RunRequest.EXTRA_RUN_AT_MINUTES, runAtMinutes)
+        if (onlyTask != null) {
+            launchIntent.putExtra(RunRequest.EXTRA_ONLY_TASK, onlyTask.id)
+        }
         runCatching {
-            sendRunRequest(requestId, runAtMinutes, "ui_before_launch")
+            sendRunRequest(requestId, runAtMinutes, "${sourceTag}_before_launch", onlyTask)
             startActivity(launchIntent)
             // Delivery can race host process creation. Repeat after startup and
             // once after a singleTop activity receives a new intent.
-            uiHandler.postDelayed({ sendRunRequest(requestId, runAtMinutes, "ui_after_launch") }, 1_000L)
-            uiHandler.postDelayed({ sendRunRequest(requestId, runAtMinutes, "ui_retry") }, 4_000L)
-            Toast.makeText(this, "已发送执行请求，正在打开元宝", Toast.LENGTH_SHORT).show()
+            uiHandler.postDelayed(
+                { sendRunRequest(requestId, runAtMinutes, "${sourceTag}_after_launch", onlyTask) },
+                1_000L,
+            )
+            uiHandler.postDelayed(
+                { sendRunRequest(requestId, runAtMinutes, "${sourceTag}_retry", onlyTask) },
+                4_000L,
+            )
+            Toast.makeText(this, toastText, Toast.LENGTH_SHORT).show()
         }.onFailure {
             Toast.makeText(this, "打开元宝失败：${it.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun sendRunRequest(requestId: Long, runAtMinutes: Int, source: String) {
+    private fun sendRunRequest(
+        requestId: Long,
+        runAtMinutes: Int,
+        source: String,
+        onlyTask: DailyTaskKind? = null,
+    ) {
         // Hand the module's command binder to the host first: package visibility
         // blocks every host-initiated lookup, so this is the channel that makes
         // the accessibility bridge reachable again.
         AutomationHostLink.publishBurst(this, "run request $source")
-        sendBroadcast(
-            Intent(RunRequest.ACTION_RUN_NOW)
-                .setPackage(TARGET_PACKAGE)
-                .putExtra(RunRequest.EXTRA_REQUEST_ID, requestId)
-                .putExtra(RunRequest.EXTRA_ENABLED, true)
-                .putExtra(RunRequest.EXTRA_RUN_AT_MINUTES, runAtMinutes)
-                .putExtra(RunRequest.EXTRA_SOURCE, source),
-        )
+        val intent = Intent(RunRequest.ACTION_RUN_NOW)
+            .setPackage(TARGET_PACKAGE)
+            .putExtra(RunRequest.EXTRA_REQUEST_ID, requestId)
+            .putExtra(RunRequest.EXTRA_ENABLED, true)
+            .putExtra(RunRequest.EXTRA_RUN_AT_MINUTES, runAtMinutes)
+            .putExtra(RunRequest.EXTRA_SOURCE, source)
+        if (onlyTask != null) {
+            intent.putExtra(RunRequest.EXTRA_ONLY_TASK, onlyTask.id)
+        }
+        sendBroadcast(intent)
     }
     /**
      * 开工前体检卡片：LSPosed/Shizuku + 无障碍。
@@ -711,17 +739,26 @@ class MainActivity : Activity() {
         // 页面读取/同步偶发把未完成的任务写成满额（尤其成长中心改版后），
         // 用户点单独执行就只弹「今日已完成」，实际一次没做。
         // 单独执行是用户明确点名要做这一项，一律发请求，由宿主按真实现场执行。
-        val requestId = System.currentTimeMillis()
-        Toast.makeText(this, "只执行：${task.kind.title}", Toast.LENGTH_SHORT).show()
-        AutomationHostLink.publishBurst(this, "single ${task.kind.id}")
-        sendBroadcast(
-            Intent(RunRequest.ACTION_RUN_NOW)
-                .setPackage(TARGET_PACKAGE)
-                .putExtra(RunRequest.EXTRA_REQUEST_ID, requestId)
-                .putExtra(RunRequest.EXTRA_ENABLED, true)
-                .putExtra(RunRequest.EXTRA_RUN_AT_MINUTES, 180)
-                .putExtra(RunRequest.EXTRA_SOURCE, "ui_single_${task.kind.id}")
-                .putExtra(RunRequest.EXTRA_ONLY_TASK, task.kind.id),
+        //
+        // 2026-12-18 二次反馈：之前这里只发广播、**不拉起元宝**。
+        // 元宝已被收工杀进程时广播无人接收，提示"只执行"却什么都没发生。
+        // 改为和「立即执行一次」同一条完整流程（写偏好 + 拉起宿主 + 延时重发）。
+        val previous = config().getLong("run_request_id", 0L)
+        val requestId = maxOf(System.currentTimeMillis(), previous + 1L)
+        val written = config().edit()
+            .putBoolean("enabled", true)
+            .putLong("run_request_id", requestId)
+            .putBoolean("run_now", true)
+            .commit()
+        if (!written) {
+            Toast.makeText(this, "执行请求写入失败，请重试", Toast.LENGTH_SHORT).show()
+            return
+        }
+        openYuanbao(
+            requestId = requestId,
+            onlyTask = task.kind,
+            sourceTag = "ui_single_${task.kind.id}",
+            toastText = "只执行：${task.kind.title}，正在打开元宝",
         )
         refresh()
     }
