@@ -346,7 +346,7 @@ internal object AutomationBridge {
         val packageName = nodes.firstOrNull()?.packageName.orEmpty()
         val normalized = text.lowercase()
         val pickerVisible = AccessibilityPackagePolicy.isMediaPackage(packageName) ||
-            (PICKER_TEXT_MARKERS.any(normalized::contains) && !normalized.contains("福利中心"))
+            (PICKER_TEXT_MARKERS.any(normalized::contains) && !normalized.contains("福利中心") && !normalized.contains("成长中心"))
         val confirmVisible = nodes.any { node ->
             val label = node.label.lowercase().trim()
             CONFIRM_TEXT.any { it.equals(label, ignoreCase = true) } ||

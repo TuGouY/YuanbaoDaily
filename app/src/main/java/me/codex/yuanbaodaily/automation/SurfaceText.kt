@@ -92,7 +92,8 @@ internal object SurfaceText {
      */
     fun isWelfareActivity(activity: String): Boolean {
         if (activity.isBlank()) return false
-        return activity.contains("WelfareWebActivity", ignoreCase = true)
+        return activity.contains("WelfareWebActivity", ignoreCase = true) ||
+            activity.contains("GrowthWebActivity", ignoreCase = true)
     }
 
     /**

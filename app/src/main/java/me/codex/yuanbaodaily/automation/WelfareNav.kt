@@ -33,8 +33,14 @@ internal object WelfareNav {
     /** 抽屉入口的资源 id（外层可点容器，比 content-desc 更稳）。 */
     const val DRAWER_ENTRY_ID = "ic_navigation_show"
 
-    /** 侧栏里"福利中心"行的标签。 */
+    /** 侧栏里福利中心的旧标签（元宝 2.97.0 之前）。 */
     const val WELFARE_ROW_LABEL = "福利中心"
+
+    /** 元宝 2.97.0 起改名为「成长中心」；旧版本仍叫福利中心，两者都要认。 */
+    const val GROWTH_ROW_LABEL = "成长中心"
+
+    /** 侧栏里"福利中心 / 成长中心"行的全部合法标签。 */
+    val WELFARE_ROW_LABELS = listOf(WELFARE_ROW_LABEL, GROWTH_ROW_LABEL)
 
     /** 福利中心真正的宿主 Activity 片段（真机 WindowManager 日志确认）。 */
     const val WELFARE_ACTIVITY_MARKER = "biz.welfare.ui.WelfareWebActivity"
@@ -133,12 +139,12 @@ internal object WelfareNav {
     fun findWelfareRow(nodes: List<ScreenScanner.DumpNode>, screenWidth: Int): Bounds? {
         val maxWidth = maxRowWidth(screenWidth)
         val matches = nodes.filter { node ->
-            node.label.contains(WELFARE_ROW_LABEL) &&
+            WELFARE_ROW_LABELS.any { node.label.contains(it) } &&
                 node.box.width > 0 && node.box.height > 0 &&
                 node.box.width < maxWidth
         }
         if (matches.isEmpty()) return null
-        val exact = matches.filter { it.label.trim() == WELFARE_ROW_LABEL }
+        val exact = matches.filter { node -> node.label.trim() in WELFARE_ROW_LABELS }
         val pool = exact.ifEmpty { matches }
         return pool.minByOrNull { it.area }?.box
     }
@@ -190,6 +196,7 @@ internal object WelfareNav {
         if (activity.isBlank()) return false
         if (activity.contains(WELFARE_ACTIVITY_MARKER)) return true
         return activity.endsWith(".WelfareWebActivity") ||
+            activity.endsWith(".GrowthWebActivity") ||
             activity.endsWith(".CampaignActivity") ||
             activity.endsWith(".WebBrowserActivity")
     }

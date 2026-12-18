@@ -961,9 +961,22 @@ internal class YuanbaoTaskAdapter(
             name.endsWith(".CampaignActivity") ||
             name.endsWith(".WebBrowserActivity")
 
+    /** 页面文案里出现"福利中心"（旧版）或"成长中心"（2.97.0+）都算。 */
+    private fun isWelfarePageText(text: String): Boolean =
+        text.contains("福利中心") || text.contains("成长中心")
+
     private fun looksLikeWelfareCenter(text: String): Boolean {
+        val hasCounter = Regex("\\d+\\s*/\\s*\\d+").containsMatchIn(text)
         val matchedTasks = DailyTaskKind.entries.count { it.matches(text) }
-        return matchedTasks >= 2 && Regex("\\d+\\s*/\\s*\\d+").containsMatchIn(text)
+        if (matchedTasks >= 2 && hasCounter) return true
+        // 2.97.0 起改名「成长中心」，且版块可能改叫「趣味内容得积分」等。
+        // 兜底：页面标题是福利中心/成长中心 + 有计数 + 至少一项任务/任务区特征。
+        // （首页卡片也可能带"成长中心"字样，所以必须有计数和任务特征，不能只看名字。）
+        if (isWelfarePageText(text) && hasCounter) {
+            return text.contains("每日任务") || text.contains("每日问元宝") ||
+                text.contains("趣味内容") || matchedTasks >= 1
+        }
+        return false
     }
 
     private fun looksLikeMinePage(text: String): Boolean {
@@ -1602,7 +1615,7 @@ internal class YuanbaoTaskAdapter(
         val version = runCatching { Target.installedVersion(context) }.getOrNull()
         val activity = resumedActivity?.javaClass?.name.orEmpty()
         val text = readScreenText(logSample = false)
-        val labels = listOf("做同款", "P图", "拍题答疑", "AI写作", "福利中心", "每日任务", "创作", "发现", "我们")
+        val labels = listOf("做同款", "P图", "拍题答疑", "AI写作", "福利中心", "成长中心", "每日任务", "创作", "发现", "我们")
         val found = labels.filter(text::contains)
         val missing = labels - found.toSet()
         val report = "hostVersion=$version activity=$activity " +
@@ -2661,7 +2674,9 @@ internal class YuanbaoTaskAdapter(
             Log.w("navigation: 点“我们” @(${mine.first},${mine.second})")
             clickScreenPointInProcess(mine.first, mine.second)
             pause(2_000L)
-            val welfare = AutomationBridge.nodeCenter(context, WELFARE_ROW_LABEL)
+            // 2.97.0 起叫「成长中心」，老版本仍叫「福利中心」：两个都试
+            val welfare = WelfareNav.WELFARE_ROW_LABELS
+                .firstNotNullOfOrNull { AutomationBridge.nodeCenter(context, it) }
             if (welfare != null) {
                 Log.w("navigation: 点福利中心 @(${welfare.first},${welfare.second})")
                 clickScreenPointInProcess(welfare.first, welfare.second)
@@ -2682,7 +2697,7 @@ internal class YuanbaoTaskAdapter(
                     text.contains("Hi，") || text.contains("登录体验更多功能")
             SelfTestTab.CREATE -> text.contains("做同款") || text.contains("生图") || text.contains("p图")
             SelfTestTab.DISCOVER -> text.contains("AI写作") || text.contains("拍题答疑")
-            SelfTestTab.MINE -> text.contains("福利") || text.contains("每日任务")
+            SelfTestTab.MINE -> text.contains("福利") || text.contains("成长") || text.contains("每日任务")
             null -> false
         }
     }
@@ -2727,7 +2742,7 @@ internal class YuanbaoTaskAdapter(
         ASK("问元宝", 0.159f, 0.964f, "发消息或按住说话", listOf("问元宝")),
         CREATE("创作", 0.387f, 0.964f, "做同款", listOf("创作", "AI创作")),
         DISCOVER("发现", 0.550f, 0.964f, "AI写作", listOf("发现", "AI创作")),
-        MINE("我们", 0.786f, 0.964f, "福利中心", listOf("我们", "福利中心")),
+        MINE("我们", 0.786f, 0.964f, "福利中心", listOf("我们", "福利中心", "成长中心")),
     }
 
     private val TAB_ASK = SelfTestTab.ASK
@@ -2783,7 +2798,8 @@ internal class YuanbaoTaskAdapter(
         Log.w("self test drawer stage=drawer opened=$drawerOpened")
         if (!drawerOpened) return "entry=${entry.first},${entry.second} drawer=false"
 
-        val row = AutomationBridge.nodeCenter(context, WELFARE_ROW_LABEL)
+        val row = WelfareNav.WELFARE_ROW_LABELS
+            .firstNotNullOfOrNull { AutomationBridge.nodeCenter(context, it) }
         Log.w(
             "self test drawer stage=row " +
                 "row=${row?.let { "${it.first},${it.second}" } ?: "null"}",
@@ -3600,12 +3616,12 @@ internal class YuanbaoTaskAdapter(
         // A picker window can already exist while the framework still reports the
         // host window as active (the usual state right after the picker opens).
         // The accessibility service inspects every window, so trust its answer.
-        if (snapshot.pickerVisible && !text.contains("福利中心")) return true
+        if (snapshot.pickerVisible && !isWelfarePageText(text)) return true
         // Yuanbao hosts both task pages and its album surface in the same
         // package. Use album-specific labels instead of package name alone.
         return snapshot.packageName == TARGET_PACKAGE &&
             PICKER_TEXT_MARKERS.any(text::contains) &&
-            !text.contains("福利中心")
+            !isWelfarePageText(text)
     }
 
     /**
@@ -3622,7 +3638,7 @@ internal class YuanbaoTaskAdapter(
         if (SurfaceText.isHomeActivity(activity)) return false
         if (SurfaceText.isWelfareActivity(activity)) return false
         if (SurfaceText.looksLikeHome(snapshot.text)) return false
-        if (snapshot.text.contains("福利中心")) return false
+        if (isWelfarePageText(snapshot.text)) return false
         val text = snapshot.text.lowercase()
         return text.contains("拍照") || text.contains("相机") ||
             text.contains("camera") && !PICKER_TEXT_MARKERS.any(text::contains)
@@ -5581,7 +5597,7 @@ internal class YuanbaoTaskAdapter(
          */
         const val TEMPLATE_DETAIL_WAIT_MS = 7_000L
 
-        val WELFARE_ALIASES = listOf("福利中心", "[icon] 福利中心")
+        val WELFARE_ALIASES = listOf("福利中心", "[icon] 福利中心", "成长中心", "[icon] 成长中心")
         /** 福利中心里「每日任务」区的特征文本，用于判断是否需要继续下滑。 */
         val WELFARE_TASK_MARKERS = listOf(
             "每日任务",
