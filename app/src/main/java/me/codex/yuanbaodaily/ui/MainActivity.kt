@@ -707,10 +707,10 @@ class MainActivity : Activity() {
      */
     private fun requestSingleTask(task: DailyTask) {
         if (blockIfNotReady()) return
-        if (store.progress(task).done) {
-            Toast.makeText(this, "「${task.kind.title}」今日已完成", Toast.LENGTH_SHORT).show()
-            return
-        }
+        // **不要用本地缓存进度拦「单独执行」**（2026-12-18 反馈）：
+        // 页面读取/同步偶发把未完成的任务写成满额（尤其成长中心改版后），
+        // 用户点单独执行就只弹「今日已完成」，实际一次没做。
+        // 单独执行是用户明确点名要做这一项，一律发请求，由宿主按真实现场执行。
         val requestId = System.currentTimeMillis()
         Toast.makeText(this, "只执行：${task.kind.title}", Toast.LENGTH_SHORT).show()
         AutomationHostLink.publishBurst(this, "single ${task.kind.id}")
